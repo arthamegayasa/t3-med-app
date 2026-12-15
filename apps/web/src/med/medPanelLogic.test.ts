@@ -351,6 +351,13 @@ describe("valueLabel and formatLabNumber", () => {
     expect(valueLabel(antibody)).toBe("negative");
   });
 
+  it("distinguishes each reading of an ambiguous result in the chart and case prompt", () => {
+    const lab = { valueText: "9.800", unit: "/µL" };
+    expect(valueLabel({ ...lab, value: null })).toBe("9.800 /µL (text only)");
+    expect(valueLabel({ ...lab, value: 9800 })).toBe("9.800 /µL (stored number 9800)");
+    expect(valueLabel({ ...lab, value: 9.8 })).toBe("9.800 /µL (stored number 9.8)");
+  });
+
   it.each([
     [162, "162"],
     [128.04, "128"],

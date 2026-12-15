@@ -1,4 +1,4 @@
-/** T3 Med. The home page and the discussion draft share one set of dated, verified facts. */
+/** T3 Med: the home page and the discussion draft share one set of dated, verified facts. */
 import type { MedPatientHome, MedVerifiedLab } from "@t3tools/contracts/med";
 
 import { newChatPrompt } from "./medLogic";

@@ -5979,7 +5979,6 @@
   "cae675e4fe1f0bae": ["renova em ", ["duration"]],
   "57b9b005b24f55c5": "Texto simples",
   "d09775b3946ffc98": "Assembly",
-  "2e90146a23faa738": "Pergunte qualquer coisa. @ arquivos, $ skills, / comandos",
   "33d049d4935616a6": "Menu de contexto",
   "e692e031f82cd6d3": "Editor",
   "9cabf6351248fa9d": "Abrir no editor",
@@ -6605,7 +6604,6 @@
   "a3bf0c85c10be78d": "Chats paralelos não podem iniciar chats paralelos.",
   "809d0e3585ae77f9": "Threads de subagentes não podem iniciar chats paralelos.",
   "2bf8fbd744403f7e": "Os chats paralelos ainda não estão prontos. Tente novamente em instantes.",
-  "d8eefaa63f4e7c6d": "Atualize o servidor do T3 Code deste ambiente para usar chats paralelos.",
   "7ce4baaec52762dd": "Volte para a janela principal para iniciar um chat paralelo.",
   "04c97ae61f290b83": "Os chats paralelos começam após a primeira mensagem.",
   "48b6684ebd5e0190": "Disponível quando o worktree da thread estiver configurado.",
@@ -6643,7 +6641,6 @@
   "f201ccf0028e4ba8": "Diretórios",
   "21909c9df33e218b": "Ações",
   "3ec25100b0f3be83": "Threads recentes",
-  "44f7c61f6dae5296": "Pesquisar comandos, projetos e threads...",
   "12e3af154119250d": "Informe o caminho do projeto (ex.: ~/projects/my-app)",
   "01130a32d8feeee2": "Pesquisar...",
   "775104da56d9c000": "Informe o caminho (ex.: ~/projects/my-app)",
@@ -6792,7 +6789,6 @@
   "8fc2e7e1744aa5e2": "Portas encaminhadas",
   "f844c41fac2d339c": "Atual",
   "69154433587763c0": "Nenhuma ação correspondente.",
-  "90c3a382ecefa0ce": "Nenhum comando, projeto ou thread correspondente.",
   "0462710704f77d56": "Sistema",
   "4aba6b8ab9dc0484": "Claro",
   "cfa1cbe98de1978a": "Escuro",
@@ -15981,7 +15977,16 @@
   "e05df18a60c4310e": "Política compartilhada",
   "1a242d5421628927": "Controla se o trabalho em segundo plano pode rodar depois que um intervalo inscrito dispara.",
   "77fdf9a4e5c0285d": "Atualiza o status dos branches remotos em segundo plano.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "segundo", "other": "segundos" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "segundo",
+        "other": "segundos"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervalo de saúde dos provedores",
   "bae66b38e31db722": "Atualiza a disponibilidade, as versões e o estado de autenticação dos provedores. As atualizações do catálogo de modelos seguem as verificações de atualização dos provedores.",
   "4105164e21ea3baf": "Monitor de energia do host",
@@ -16210,7 +16215,6 @@
   "647aa17e2ff223b1": "Remover conexão",
   "182883a609f139c2": "Continuar com o ChatGPT",
   "6b9b6ebc5d641bc1": "Seu plano do ChatGPT está conectado",
-  "8eadb8b01f860f30": "O uso elegível no T3 Code usa seu plano do ChatGPT. Gerencie o uso compartilhado e as configurações de créditos no ChatGPT.",
   "9fab133b45263f32": [
     {
       "i": 1,
@@ -16339,10 +16343,7 @@
   "73e395d4cb08ad28": "Instalando o Codex.",
   "2d911c334e9f2a0d": "Verificando o Codex.",
   "cbbe7293960a5d6f": ["Usando o Codex instalado · v", ["version"], "."],
-  "8ab39dcbb580141d": ["Gerenciado pelo T3 Code · v", ["version"], "."],
   "ce84e0c74d921247": "Usando o Codex instalado.",
-  "971ac9e4c3a1fbad": "Gerenciado pelo T3 Code.",
-  "76b43259ce12e1d7": "O T3 Code baixa e gerencia o Codex para você.",
   "66f98835467ce801": "Concluindo o login...",
   "222f13f4adfb81ed": ["Continue como ", ["email"], " na OpenAI."],
   "ba40572040ee5f0f": "Conclua o login no seu navegador.",
@@ -16363,7 +16364,6 @@
   "06356117a40f80ea": "Reconectar conta",
   "564d9e9e3de4ea8d": "Não foi possível ler o status da configuração do Codex. Reconecte e tente novamente.",
   "9a12ec418f919ea5": "Caminho do binário",
-  "1e1898a41b16669f": "Selecionado pelo T3 Code.",
   "5154ad8f04662671": "Caminho do binário do Codex",
   "3dade534f028d632": "Não foi possível ler o caminho do runtime",
   "9fe8ab688d5a67b8": "Caminho do CODEX_HOME",
@@ -16385,7 +16385,6 @@
     },
     "."
   ],
-  "631ca7968ee42f73": "Se o login não voltar ao T3 Code, cole a URL da página final do localhost.",
   "90f46dbf8782cfde": "Conectar",
   "2c2103f711ffceb5": "Tente entrar pelo navegador",
   "f2400365e53495c3": "Outras formas de conectar",
@@ -17489,7 +17488,6 @@
   "0d1271defa812dae": "Abrir keybindings.json",
   "ba861fd9cbf4595e": "Conecte um ambiente para alterar os atalhos de teclado.",
   "d2579ef5c9a5da83": "Esta conexão pode ver os atalhos de teclado, mas não alterá-los.",
-  "64b7e0256ef5677d": "O T3 Code ainda não reconhece esta condição. Ela pode ser salva, mas talvez não corresponda a menos que o runtime a forneça.",
   "be1f3ea0fa490562": "O atalho correspondente mais recente vence quando as duas condições se aplicam.",
   "bc73d7a0c9ccc021": "Corrija a expressão acima para continuar editando visualmente.",
   "7189314b73d9fe61": "Não atribuído",
@@ -17787,21 +17785,6 @@
   "9c44d877725e13a7": "Conecte-se ao seu servidor pelo celular ou tablet.",
   "a70037f5ab490816": ["Link da ", ["store"]],
   "cdcdc54a444a3636": "Escaneie com a câmera do celular.",
-  "3f2d35c74165d3fb": [
-    "Não recomendamos gerenciar várias contas ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " no T3 Code.",
-    " ",
-    {
-      "t": "a",
-      "i": 2,
-      "c": "Mais informações"
-    }
-  ],
-  "b98758fde5f1896b": "Alertas do sistema quando uma thread termina, falha ou precisa de uma resposta ou aprovação. Vale para este dispositivo enquanto o T3 Code está aberto.",
   "8f3543ce0f2efc8f": "As notificações exigem um navegador compatível via HTTPS ou o app desktop. A opção só som continua disponível.",
   "ef17f1556922239b": "As notificações não estão disponíveis neste navegador. A opção só som continua disponível.",
   "9ee6f063bf6f5ed6": "Permita notificações nas configurações do navegador ou do sistema e escolha esta opção novamente. A opção só som continua disponível.",
@@ -19236,7 +19219,6 @@
   "4caaafb5bd6e5556": "Jurídico",
   "3f03f3e80b3c8c28": "Como tratamos seus dados, incluindo os dados de uso do produto pseudonimizados que o T3 Code coleta.",
   "839480a750be0623": ["Como tratamos seus dados. ", ["telemetryOff"]],
-  "54519fa37a8ba2b2": "Avisos de dependências, recursos e ferramentas opcionais usados pelo T3 Code.",
   "e39a57514be028e9": "Revisar",
   "7c0512387c3a42ea": "Estável",
   "3476687eaa175b32": "Nightly",
@@ -21017,7 +20999,6 @@
   "d0e96f3fe761fab8": "Endpoint de API personalizado",
   "8666717172688da8": "Verificando o status do provedor",
   "e855a298a345f695": "Aguardando o servidor informar os detalhes de instalação e autenticação.",
-  "c0e943a50a58a9bf": "Este provedor está instalado, mas desativado para novas sessões no T3 Code.",
   "0e32cc7d63961210": "Não encontrado",
   "f07b905ec4f8c3cb": "CLI não detectado no PATH.",
   "08edaeb8f59af541": ["Não autenticado · ", ["method"]],
@@ -21101,7 +21082,6 @@
   "e3c934558953f8ae": "Compartilhamento e acesso",
   "cb42df13dee0dc91": "Segredos",
   "bc8eac5a8919c85d": "Manutenção",
-  "65be55ab7a5695a0": "Labs",
   "b9048fe222bb7936": "Sobre",
   "c9fdb65e43b1029c": "Voz",
   "b9bb3d505fb6423f": "Versões e issues",
@@ -21990,13 +21970,6 @@
   "ef55990f7990c126": [["machine"], ": ", ["failure"]],
   "a7be9c004ebea0fa": ["Não voltou após ", ["minutes"], " minutos"],
   "2d7f09fb99b5c4a9": "A atualização não foi aplicada",
-  "03deefc7f37055c1": [
-    "O T3 Code ainda está na ",
-    ["current"],
-    ". Instale a ",
-    ["version"],
-    " novamente pelo botão de atualização."
-  ],
   "9e415f0ae5ad30e1": "Atualização do provedor interrompida",
   "aed147971ae54e39": "Falha ao copiar",
   "6f1987ad33d55517": ["Saturação e brilho de ", ["label"]],
@@ -23429,5 +23402,87 @@
   "020d18c320e5dd3f": "Mover para baixo",
   "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " em cache"],
   "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
-  "a9de1f058a7e1f55": ["Saída: ", ["tokens"]]
+  "a9de1f058a7e1f55": ["Saída: ", ["tokens"]],
+  "0be9acc982a54793": ["Gerenciado pelo ", ["app"], " · v", ["version"], "."],
+  "bd7a16e0e0d865fe": [
+    "O ",
+    ["app"],
+    " ainda está na ",
+    ["current"],
+    ". Instale a ",
+    ["version"],
+    " novamente pelo botão de atualização."
+  ],
+  "063297032637bc41": ["O ", ["app"], " baixa e gerencia o Codex para você."],
+  "a68df2eecaa3c599": [
+    "Alertas do sistema quando uma thread termina, falha ou precisa de uma resposta ou aprovação. Vale para este dispositivo enquanto o ",
+    ["app"],
+    " está aberto."
+  ],
+  "6e7f6cc445b7f75d": [
+    "Se o login não voltar ao ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", cole a URL da página final do localhost."
+  ],
+  "4c50bf1aea13e028": "Atualize o servidor do T3 Med deste ambiente para usar chats paralelos.",
+  "fd68eb0d040b8850": ["Selecionado pelo ", ["app"], "."],
+  "e86e8d3dcfcbe2c3": ["Gerenciado pelo ", ["app"], "."],
+  "577f5d059f15e57d": [
+    "O uso elegível no ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " usa seu plano do ChatGPT. Gerencie o uso compartilhado e as configurações de créditos no ChatGPT."
+  ],
+  "909059948b8512e8": [
+    "Avisos de dependências, recursos e ferramentas opcionais usados pelo ",
+    ["app"],
+    "."
+  ],
+  "9b7c6379dea7e12d": [
+    "Este provedor está instalado, mas desativado para novas sessões no ",
+    ["app"],
+    "."
+  ],
+  "13439a67b22b9ac0": [
+    "O ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ainda não reconhece esta condição. Ela pode ser salva, mas talvez não corresponda a menos que o runtime a forneça."
+  ],
+  "9f8068384ecd7d78": [
+    "Não recomendamos gerenciar várias contas ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " no ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ".",
+    " ",
+    {
+      "t": "a",
+      "i": 3,
+      "c": "Mais informações"
+    }
+  ],
+  "0c323d2c091c0d95": "Esta configuração requer uma versão mais recente do T3 Med.",
+  "96c42e66442c01fa": "Faça uma pergunta ou cole os dados do paciente",
+  "ebb8de621c6e2b26": [
+    "Versão derivada não oficial ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". A T3 Tools, Inc. não tem vínculo com este projeto, não o endossa nem é responsável por sua manutenção."
+  ]
 }

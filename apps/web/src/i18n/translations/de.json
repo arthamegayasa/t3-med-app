@@ -6035,7 +6035,6 @@
   "cae675e4fe1f0bae": ["wird in ", ["duration"], " zurückgesetzt"],
   "57b9b005b24f55c5": "Nur Text",
   "d09775b3946ffc98": "Assembly",
-  "2e90146a23faa738": "Frag einfach. @ Dateien, $ Skills, / Befehle",
   "33d049d4935616a6": "Kontextmenü",
   "e692e031f82cd6d3": "Editor",
   "9cabf6351248fa9d": "Im Editor öffnen",
@@ -6672,7 +6671,6 @@
   "a3bf0c85c10be78d": "Nebenchats können keine Nebenchats starten.",
   "809d0e3585ae77f9": "Subagenten-Threads können keine Nebenchats starten.",
   "2bf8fbd744403f7e": "Nebenchats sind noch nicht bereit. Versuche es gleich noch einmal.",
-  "d8eefaa63f4e7c6d": "Aktualisiere den T3-Code-Server dieser Umgebung, um Nebenchats zu nutzen.",
   "7ce4baaec52762dd": "Kehre zum Hauptfenster zurück, um einen Nebenchat zu starten.",
   "04c97ae61f290b83": "Nebenchats sind nach der ersten Nachricht verfügbar.",
   "48b6684ebd5e0190": "Verfügbar, sobald der Worktree des Threads eingerichtet ist.",
@@ -6710,7 +6708,6 @@
   "f201ccf0028e4ba8": "Verzeichnisse",
   "21909c9df33e218b": "Aktionen",
   "3ec25100b0f3be83": "Letzte Threads",
-  "44f7c61f6dae5296": "Befehle, Projekte und Threads durchsuchen...",
   "12e3af154119250d": "Projektpfad eingeben (z. B. ~/projects/my-app)",
   "01130a32d8feeee2": "Suchen...",
   "775104da56d9c000": "Pfad eingeben (z. B. ~/projects/my-app)",
@@ -6859,7 +6856,6 @@
   "8fc2e7e1744aa5e2": "Weitergeleitete Ports",
   "f844c41fac2d339c": "Aktuell",
   "69154433587763c0": "Keine passenden Aktionen.",
-  "90c3a382ecefa0ce": "Keine passenden Befehle, Projekte oder Threads.",
   "0462710704f77d56": "System",
   "4aba6b8ab9dc0484": "Hell",
   "cfa1cbe98de1978a": "Dunkel",
@@ -16011,7 +16007,16 @@
   "e05df18a60c4310e": "Gemeinsame Richtlinie",
   "1a242d5421628927": "Steuert, ob Hintergrundarbeit laufen darf, nachdem ein abonniertes Intervall ausgelöst wurde.",
   "77fdf9a4e5c0285d": "Status der Remote-Branches im Hintergrund aktualisieren.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "Sekunde", "other": "Sekunden" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Sekunde",
+        "other": "Sekunden"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervall für Anbieterzustand",
   "bae66b38e31db722": "Verfügbarkeit, Versionen und Anmeldestatus der Anbieter aktualisieren. Aktualisierungen des Modellkatalogs folgen den Update-Prüfungen der Anbieter.",
   "4105164e21ea3baf": "Energiemonitor des Hosts",
@@ -16246,7 +16251,6 @@
   "647aa17e2ff223b1": "Verbindung entfernen",
   "182883a609f139c2": "Mit ChatGPT fortfahren",
   "6b9b6ebc5d641bc1": "Dein ChatGPT-Abo ist verbunden",
-  "8eadb8b01f860f30": "Berechtigte Nutzung in T3 Code läuft über dein ChatGPT-Abo. Verwalte deine geteilte Nutzung und Guthabeneinstellungen in ChatGPT.",
   "9fab133b45263f32": [
     {
       "i": 1,
@@ -16379,10 +16383,7 @@
   "73e395d4cb08ad28": "Codex wird installiert.",
   "2d911c334e9f2a0d": "Codex wird geprüft.",
   "cbbe7293960a5d6f": ["Verwendet dein installiertes Codex · v", ["version"], "."],
-  "8ab39dcbb580141d": ["Verwaltet von T3 Code · v", ["version"], "."],
   "ce84e0c74d921247": "Verwendet dein installiertes Codex.",
-  "971ac9e4c3a1fbad": "Verwaltet von T3 Code.",
-  "76b43259ce12e1d7": "T3 Code lädt Codex für dich herunter und verwaltet es.",
   "66f98835467ce801": "Anmeldung wird abgeschlossen...",
   "222f13f4adfb81ed": ["Fahre bei OpenAI als ", ["email"], " fort."],
   "ba40572040ee5f0f": "Schließe die Anmeldung in deinem Browser ab.",
@@ -16403,7 +16404,6 @@
   "06356117a40f80ea": "Konto neu verbinden",
   "564d9e9e3de4ea8d": "Der Einrichtungsstatus von Codex konnte nicht gelesen werden. Verbinde dich neu und versuche es erneut.",
   "9a12ec418f919ea5": "Programmpfad",
-  "1e1898a41b16669f": "Von T3 Code ausgewählt.",
   "5154ad8f04662671": "Codex-Programmpfad",
   "3dade534f028d632": "Laufzeitpfad konnte nicht gelesen werden",
   "9fe8ab688d5a67b8": "CODEX_HOME-Pfad",
@@ -16425,7 +16425,6 @@
     },
     "."
   ],
-  "631ca7968ee42f73": "Wenn die Anmeldung nicht zu T3 Code zurückkehrt, füge die URL der letzten localhost-Seite ein.",
   "90f46dbf8782cfde": "Verbinden",
   "2c2103f711ffceb5": "Anmeldung im Browser versuchen",
   "f2400365e53495c3": "Andere Verbindungswege",
@@ -17537,7 +17536,6 @@
   "0d1271defa812dae": "keybindings.json öffnen",
   "ba861fd9cbf4595e": "Verbinde eine Umgebung, um Tastenkürzel zu ändern.",
   "d2579ef5c9a5da83": "Diese Verbindung kann Tastenkürzel anzeigen, aber nicht ändern.",
-  "64b7e0256ef5677d": "T3 Code erkennt diese Bedingung noch nicht. Sie kann trotzdem gespeichert werden, greift aber möglicherweise nicht, sofern die Laufzeit sie nicht bereitstellt.",
   "be1f3ea0fa490562": "Wenn beide Bedingungen zutreffen können, gewinnt die zuletzt passende Zuweisung.",
   "bc73d7a0c9ccc021": "Korrigiere den Ausdruck oben, um visuell weiterzubearbeiten.",
   "7189314b73d9fe61": "Nicht zugewiesen",
@@ -17833,21 +17831,6 @@
   "9c44d877725e13a7": "Verbinde dich von deinem Smartphone oder Tablet mit deinem Server.",
   "a70037f5ab490816": [["store"], "-Link"],
   "cdcdc54a444a3636": "Mit der Kamera deines Smartphones scannen.",
-  "3f2d35c74165d3fb": [
-    "Wir raten davon ab, mehrere ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "-Konten in T3 Code zu verwalten.",
-    " ",
-    {
-      "t": "a",
-      "i": 2,
-      "c": "Mehr Infos"
-    }
-  ],
-  "b98758fde5f1896b": "Systembenachrichtigungen, wenn ein Thread fertig ist, fehlschlägt oder auf Eingabe oder Genehmigung wartet. Gilt für dieses Gerät, solange T3 Code geöffnet ist.",
   "8f3543ce0f2efc8f": "Benachrichtigungen erfordern einen unterstützten Browser über HTTPS oder die Desktop-App. Nur Ton ist weiterhin verfügbar.",
   "ef17f1556922239b": "Benachrichtigungen sind in diesem Browser nicht verfügbar. Nur Ton ist weiterhin verfügbar.",
   "9ee6f063bf6f5ed6": "Erlaube Benachrichtigungen in deinen Browser- oder Systemeinstellungen und wähle diese Option dann erneut. Nur Ton ist weiterhin verfügbar.",
@@ -19271,7 +19254,6 @@
   "4caaafb5bd6e5556": "Rechtliches",
   "3f03f3e80b3c8c28": "Wie wir mit deinen Daten umgehen, einschließlich der pseudonymen Produktnutzungsdaten, die T3 Code erfasst.",
   "839480a750be0623": ["Wie wir mit deinen Daten umgehen. ", ["telemetryOff"]],
-  "54519fa37a8ba2b2": "Hinweise zu Abhängigkeiten, Assets und optionalen Tools, die T3 Code verwendet.",
   "e39a57514be028e9": "Review",
   "7c0512387c3a42ea": "Stable",
   "3476687eaa175b32": "Nightly",
@@ -21067,7 +21049,6 @@
   "d0e96f3fe761fab8": "Eigener API-Endpunkt",
   "8666717172688da8": "Anbieterstatus wird geprüft",
   "e855a298a345f695": "Warte darauf, dass der Server Installations- und Authentifizierungsdetails meldet.",
-  "c0e943a50a58a9bf": "Dieser Anbieter ist installiert, aber in T3 Code für neue Sitzungen deaktiviert.",
   "0e32cc7d63961210": "Nicht gefunden",
   "f07b905ec4f8c3cb": "CLI nicht im PATH gefunden.",
   "08edaeb8f59af541": ["Nicht authentifiziert · ", ["method"]],
@@ -21151,7 +21132,6 @@
   "e3c934558953f8ae": "Freigabe & Zugriff",
   "cb42df13dee0dc91": "Geheimnisse",
   "bc8eac5a8919c85d": "Wartung",
-  "65be55ab7a5695a0": "Labs",
   "b9048fe222bb7936": "Info",
   "c9fdb65e43b1029c": "Spracheingabe",
   "b9bb3d505fb6423f": "Versionskontrolle & Issues",
@@ -22054,13 +22034,6 @@
   "ef55990f7990c126": [["machine"], ": ", ["failure"]],
   "a7be9c004ebea0fa": ["Nach ", ["minutes"], " Minuten nicht zurück"],
   "2d7f09fb99b5c4a9": "Update wurde nicht angewendet",
-  "03deefc7f37055c1": [
-    "T3 Code ist noch auf ",
-    ["current"],
-    ". Installiere ",
-    ["version"],
-    " erneut über die Update-Schaltfläche."
-  ],
   "9e415f0ae5ad30e1": "Anbieter-Update unterbrochen",
   "aed147971ae54e39": "Kopieren fehlgeschlagen",
   "6f1987ad33d55517": ["Sättigung und Helligkeit von ", ["label"]],
@@ -23491,5 +23464,85 @@
   "020d18c320e5dd3f": "Nach unten",
   "f706aecb14cff5d5": ["Eingabe: ", ["tokens"], ", ", ["cached"], " im Cache"],
   "4dfea773d58f15a8": ["Eingabe: ", ["tokens"]],
-  "a9de1f058a7e1f55": ["Ausgabe: ", ["tokens"]]
+  "a9de1f058a7e1f55": ["Ausgabe: ", ["tokens"]],
+  "0be9acc982a54793": ["Verwaltet von ", ["app"], " · v", ["version"], "."],
+  "bd7a16e0e0d865fe": [
+    ["app"],
+    " ist noch auf ",
+    ["current"],
+    ". Installiere ",
+    ["version"],
+    " erneut über die Update-Schaltfläche."
+  ],
+  "063297032637bc41": [["app"], " lädt Codex für dich herunter und verwaltet es."],
+  "a68df2eecaa3c599": [
+    "Systembenachrichtigungen, wenn ein Thread fertig ist, fehlschlägt oder auf Eingabe oder Genehmigung wartet. Gilt für dieses Gerät, solange ",
+    ["app"],
+    " geöffnet ist."
+  ],
+  "6e7f6cc445b7f75d": [
+    "Wenn die Anmeldung nicht zu ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " zurückkehrt, füge die URL der letzten localhost-Seite ein."
+  ],
+  "4c50bf1aea13e028": "Aktualisiere den T3-Med-Server dieser Umgebung, um Nebenchats zu nutzen.",
+  "fd68eb0d040b8850": ["Von ", ["app"], " ausgewählt."],
+  "e86e8d3dcfcbe2c3": ["Verwaltet von ", ["app"], "."],
+  "577f5d059f15e57d": [
+    "Berechtigte Nutzung in ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " läuft über dein ChatGPT-Abo. Verwalte deine geteilte Nutzung und Guthabeneinstellungen in ChatGPT."
+  ],
+  "909059948b8512e8": [
+    "Hinweise zu Abhängigkeiten, Assets und optionalen Tools, die ",
+    ["app"],
+    " verwendet."
+  ],
+  "9b7c6379dea7e12d": [
+    "Dieser Anbieter ist installiert, aber in ",
+    ["app"],
+    " für neue Sitzungen deaktiviert."
+  ],
+  "13439a67b22b9ac0": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " erkennt diese Bedingung noch nicht. Sie kann trotzdem gespeichert werden, greift aber möglicherweise nicht, sofern die Laufzeit sie nicht bereitstellt."
+  ],
+  "9f8068384ecd7d78": [
+    "Wir raten davon ab, mehrere ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "-Konten in ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " zu verwalten.",
+    " ",
+    {
+      "t": "a",
+      "i": 3,
+      "c": "Mehr Infos"
+    }
+  ],
+  "0c323d2c091c0d95": "Für diese Einstellung ist eine neuere Version von T3 Med erforderlich.",
+  "96c42e66442c01fa": "Frage stellen oder Patientendaten einfügen",
+  "ebb8de621c6e2b26": [
+    "Inoffizieller Fork ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Dieses Projekt steht in keiner Verbindung zu T3 Tools, Inc. und wird von diesem Unternehmen weder unterstützt noch gepflegt."
+  ]
 }

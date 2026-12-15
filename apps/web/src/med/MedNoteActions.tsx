@@ -17,6 +17,7 @@ import {
 } from "../components/ui/alert-dialog";
 import { Button } from "../components/ui/button";
 import { Checkbox } from "../components/ui/checkbox";
+import { withSelection } from "./medLogic";
 import { MedLink } from "./MedLink";
 import { actOnMed } from "./medActions";
 import {
@@ -105,10 +106,10 @@ interface ReviewProps {
 }
 
 /** A new set of versions starts unchecked, including after a refresh while a dialog is open. */
-export function NoteDraftReview(props: ReviewProps) {
+function NoteDraftReview(props: ReviewProps) {
   const rows = noteRowsOf(props.note);
   if (rows.labs.length + rows.plans.length === 0) return null;
-  return <DraftReview key={JSON.stringify([props.note.id, rows])} {...props} />;
+  return <DraftReview key={JSON.stringify([props.note.id, props.patientName, rows])} {...props} />;
 }
 
 function DraftReview({ note, patientName, onVerified }: ReviewProps) {
@@ -141,12 +142,7 @@ function DraftReview({ note, patientName, onVerified }: ReviewProps) {
         checked={checked.has(key)}
         disabled={saving}
         onCheckedChange={(next) => {
-          setChecked((previous) => {
-            const copy = new Set(previous);
-            if (next) copy.add(key);
-            else copy.delete(key);
-            return copy;
-          });
+          setChecked((previous) => withSelection(previous, key, next));
         }}
       />
     ) : null;

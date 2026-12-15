@@ -6693,7 +6693,6 @@
   "cae675e4fe1f0bae": ["resetuje się za ", ["duration"]],
   "57b9b005b24f55c5": "Zwykły tekst",
   "d09775b3946ffc98": "Asembler",
-  "2e90146a23faa738": "Zapytaj o cokolwiek. @ pliki, $ umiejętności, / polecenia",
   "33d049d4935616a6": "Menu kontekstowe",
   "e692e031f82cd6d3": "Edytor",
   "9cabf6351248fa9d": "Otwórz w edytorze",
@@ -7331,7 +7330,6 @@
   "a3bf0c85c10be78d": "Czaty boczne nie mogą uruchamiać czatów bocznych.",
   "809d0e3585ae77f9": "Wątki subagentów nie mogą uruchamiać czatów bocznych.",
   "2bf8fbd744403f7e": "Czaty boczne nie są jeszcze gotowe. Spróbuj ponownie za chwilę.",
-  "d8eefaa63f4e7c6d": "Zaktualizuj serwer T3 Code tego środowiska, aby korzystać z czatów bocznych.",
   "7ce4baaec52762dd": "Wróć do głównego okna, aby uruchomić czat boczny.",
   "04c97ae61f290b83": "Czaty boczne uruchamiają się po pierwszej wiadomości.",
   "48b6684ebd5e0190": "Dostępne po skonfigurowaniu worktree wątku.",
@@ -7371,7 +7369,6 @@
   "f201ccf0028e4ba8": "Katalogi",
   "21909c9df33e218b": "Akcje",
   "3ec25100b0f3be83": "Ostatnie wątki",
-  "44f7c61f6dae5296": "Szukaj poleceń, projektów i wątków...",
   "12e3af154119250d": "Podaj ścieżkę projektu (np. ~/projects/my-app)",
   "01130a32d8feeee2": "Szukaj...",
   "775104da56d9c000": "Podaj ścieżkę (np. ~/projects/my-app)",
@@ -7524,7 +7521,6 @@
   "8fc2e7e1744aa5e2": "Przekierowane porty",
   "f844c41fac2d339c": "Bieżący",
   "69154433587763c0": "Brak pasujących akcji.",
-  "90c3a382ecefa0ce": "Brak pasujących poleceń, projektów ani wątków.",
   "0462710704f77d56": "System",
   "4aba6b8ab9dc0484": "Jasny",
   "cfa1cbe98de1978a": "Ciemny",
@@ -17295,7 +17291,12 @@
     [
       "count",
       "plural",
-      { "few": "sekundy", "many": "sekund", "one": "sekunda", "other": "sekundy" }
+      {
+        "few": "sekundy",
+        "many": "sekund",
+        "one": "sekunda",
+        "other": "sekundy"
+      }
     ]
   ],
   "ec045fc4902f8611": "Interwał sprawdzania stanu dostawcy",
@@ -17555,7 +17556,6 @@
   "647aa17e2ff223b1": "Usuń połączenie",
   "182883a609f139c2": "Kontynuuj z ChatGPT",
   "6b9b6ebc5d641bc1": "Twój plan ChatGPT jest połączony",
-  "8eadb8b01f860f30": "Kwalifikujące się użycie w T3 Code korzysta z Twojego planu ChatGPT. Zarządzaj współdzielnym użyciem i ustawieniami kredytów w ChatGPT.",
   "9fab133b45263f32": [
     {
       "i": 1,
@@ -17692,10 +17692,7 @@
   "73e395d4cb08ad28": "Instalowanie Codex.",
   "2d911c334e9f2a0d": "Sprawdzanie Codex.",
   "cbbe7293960a5d6f": ["Twój zainstalowany Codex · v", ["version"], "."],
-  "8ab39dcbb580141d": ["Zarządzany przez T3 Code · v", ["version"], "."],
   "ce84e0c74d921247": "Używa zainstalowanego przez Ciebie Codex.",
-  "971ac9e4c3a1fbad": "Zarządzany przez T3 Code.",
-  "76b43259ce12e1d7": "T3 Code pobiera Codex i zarządza nim za Ciebie.",
   "66f98835467ce801": "Kończenie logowania...",
   "222f13f4adfb81ed": ["Kontynuuj jako ", ["email"], " na OpenAI."],
   "ba40572040ee5f0f": "Dokończ logowanie w przeglądarce.",
@@ -17716,7 +17713,6 @@
   "06356117a40f80ea": "Połącz konto ponownie",
   "564d9e9e3de4ea8d": "Nie udało się odczytać stanu konfiguracji Codex. Połącz ponownie i spróbuj jeszcze raz.",
   "9a12ec418f919ea5": "Ścieżka pliku binarnego",
-  "1e1898a41b16669f": "Wybrany przez T3 Code.",
   "5154ad8f04662671": "Ścieżka pliku binarnego Codex",
   "3dade534f028d632": "Nie udało się odczytać ścieżki środowiska uruchomieniowego",
   "9fe8ab688d5a67b8": "Ścieżka CODEX_HOME",
@@ -17738,7 +17734,6 @@
     },
     "."
   ],
-  "631ca7968ee42f73": "Jeśli logowanie nie wraca do T3 Code, wklej adres URL z końcowej strony localhost.",
   "90f46dbf8782cfde": "Połącz",
   "2c2103f711ffceb5": "Wypróbuj logowanie w przeglądarce",
   "f2400365e53495c3": "Inne sposoby połączenia",
@@ -18879,7 +18874,6 @@
   "0d1271defa812dae": "Otwórz keybindings.json",
   "ba861fd9cbf4595e": "Połącz środowisko, aby zmieniać skróty klawiszowe.",
   "d2579ef5c9a5da83": "To połączenie może wyświetlać skróty klawiszowe, ale nie może ich zmieniać.",
-  "64b7e0256ef5677d": "T3 Code nie rozpoznaje jeszcze tego warunku. Da się go zapisać, ale może nie pasować, dopóki nie zapewni go środowisko uruchomieniowe.",
   "be1f3ea0fa490562": "Gdy oba warunki mogą wystąpić, wygrywa najnowszy pasujący skrót.",
   "bc73d7a0c9ccc021": "Popraw powyższe wyrażenie, aby dalej edytować wizualnie.",
   "7189314b73d9fe61": "Nieprzypisany",
@@ -19187,21 +19181,6 @@
   "9c44d877725e13a7": "Połącz się ze swoim serwerem z telefonu lub tabletu.",
   "a70037f5ab490816": ["Link ", ["store"]],
   "cdcdc54a444a3636": "Zeskanuj aparatem telefonu.",
-  "3f2d35c74165d3fb": [
-    "Nie zalecamy zarządzania wieloma kontami ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " w aplikacji T3 Code.",
-    " ",
-    {
-      "t": "a",
-      "i": 2,
-      "c": "Więcej informacji"
-    }
-  ],
-  "b98758fde5f1896b": "Alerty systemowe, gdy wątek się zakończy, zakończy się niepowodzeniem albo wymaga danych lub zatwierdzenia. Dotyczy tego urządzenia, gdy T3 Code jest otwarty.",
   "8f3543ce0f2efc8f": "Powiadomienia wymagają obsługiwanej przeglądarki przez HTTPS lub aplikacji pulpitowej. Sam dźwięk nadal jest dostępny.",
   "ef17f1556922239b": "Powiadomienia są niedostępne w tej przeglądarce. Sam dźwięk nadal jest dostępny.",
   "9ee6f063bf6f5ed6": "Zezwól na powiadomienia w ustawieniach przeglądarki lub systemu, a potem wybierz tę opcję ponownie. Sam dźwięk nadal jest dostępny.",
@@ -20659,7 +20638,6 @@
   "4caaafb5bd6e5556": "Informacje prawne",
   "3f03f3e80b3c8c28": "Jak postępujemy z Twoimi danymi, w tym z pseudonimowymi danymi o użytkowaniu produktu, które zbiera T3 Code.",
   "839480a750be0623": ["Jak przetwarzamy Twoje dane. ", ["telemetryOff"]],
-  "54519fa37a8ba2b2": "Uwagi o zależnościach, zasobach i opcjonalnych narzędziach używanych przez T3 Code.",
   "e39a57514be028e9": "Przegląd",
   "7c0512387c3a42ea": "Stable",
   "3476687eaa175b32": "Nightly",
@@ -22503,7 +22481,6 @@
   "d0e96f3fe761fab8": "Niestandardowy punkt końcowy API",
   "8666717172688da8": "Sprawdzanie statusu dostawcy",
   "e855a298a345f695": "Oczekiwanie, aż serwer zgłosi szczegóły instalacji i uwierzytelnienia.",
-  "c0e943a50a58a9bf": "Ten dostawca jest zainstalowany, ale wyłączony dla nowych sesji w T3 Code.",
   "0e32cc7d63961210": "Nie znaleziono",
   "f07b905ec4f8c3cb": "Nie wykryto CLI w PATH.",
   "08edaeb8f59af541": ["Brak uwierzytelnienia · ", ["method"]],
@@ -22587,7 +22564,6 @@
   "e3c934558953f8ae": "Udostępnianie i dostęp",
   "cb42df13dee0dc91": "Sekrety",
   "bc8eac5a8919c85d": "Konserwacja",
-  "65be55ab7a5695a0": "Laboratorium",
   "b9048fe222bb7936": "O aplikacji",
   "c9fdb65e43b1029c": "Głos",
   "b9bb3d505fb6423f": "Kontrola wersji i zgłoszenia",
@@ -23615,13 +23591,6 @@
   "ef55990f7990c126": [["machine"], ": ", ["failure"]],
   "a7be9c004ebea0fa": ["Nie wróciła po ", ["minutes"], " minutach"],
   "2d7f09fb99b5c4a9": "Aktualizacja nie została zastosowana",
-  "03deefc7f37055c1": [
-    "T3 Code jest nadal na ",
-    ["current"],
-    ". Zainstaluj ",
-    ["version"],
-    " ponownie z przycisku aktualizacji."
-  ],
   "9e415f0ae5ad30e1": "Aktualizacja dostawcy przerwana",
   "aed147971ae54e39": "Nie udało się skopiować",
   "6f1987ad33d55517": ["Nasycenie i jasność: ", ["label"]],
@@ -25067,5 +25036,85 @@
   "020d18c320e5dd3f": "Przenieś niżej",
   "f706aecb14cff5d5": ["Wejście: ", ["tokens"], ", ", ["cached"], " z pamięci podręcznej"],
   "4dfea773d58f15a8": ["Wejście: ", ["tokens"]],
-  "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]]
+  "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]],
+  "0be9acc982a54793": ["Zarządzany przez ", ["app"], " · v", ["version"], "."],
+  "bd7a16e0e0d865fe": [
+    ["app"],
+    " jest nadal na ",
+    ["current"],
+    ". Zainstaluj ",
+    ["version"],
+    " ponownie z przycisku aktualizacji."
+  ],
+  "063297032637bc41": [["app"], " pobiera Codex i zarządza nim za Ciebie."],
+  "a68df2eecaa3c599": [
+    "Alerty systemowe, gdy wątek się zakończy, zakończy się niepowodzeniem albo wymaga danych lub zatwierdzenia. Dotyczy tego urządzenia, gdy ",
+    ["app"],
+    " jest otwarty."
+  ],
+  "6e7f6cc445b7f75d": [
+    "Jeśli logowanie nie wraca do ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", wklej adres URL z końcowej strony localhost."
+  ],
+  "4c50bf1aea13e028": "Zaktualizuj serwer T3 Med tego środowiska, aby korzystać z czatów bocznych.",
+  "fd68eb0d040b8850": ["Wybrany przez ", ["app"], "."],
+  "e86e8d3dcfcbe2c3": ["Zarządzany przez ", ["app"], "."],
+  "577f5d059f15e57d": [
+    "Kwalifikujące się użycie w ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " korzysta z Twojego planu ChatGPT. Zarządzaj współdzielnym użyciem i ustawieniami kredytów w ChatGPT."
+  ],
+  "909059948b8512e8": [
+    "Uwagi o zależnościach, zasobach i opcjonalnych narzędziach używanych przez ",
+    ["app"],
+    "."
+  ],
+  "9b7c6379dea7e12d": [
+    "Ten dostawca jest zainstalowany, ale wyłączony dla nowych sesji w ",
+    ["app"],
+    "."
+  ],
+  "13439a67b22b9ac0": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " nie rozpoznaje jeszcze tego warunku. Da się go zapisać, ale może nie pasować, dopóki nie zapewni go środowisko uruchomieniowe."
+  ],
+  "9f8068384ecd7d78": [
+    "Nie zalecamy zarządzania wieloma kontami ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " w aplikacji ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ".",
+    " ",
+    {
+      "t": "a",
+      "i": 3,
+      "c": "Więcej informacji"
+    }
+  ],
+  "0c323d2c091c0d95": "To ustawienie wymaga nowszej wersji T3 Med.",
+  "96c42e66442c01fa": "Zadaj pytanie lub wklej dane pacjenta",
+  "ebb8de621c6e2b26": [
+    "Nieoficjalny fork ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". T3 Tools, Inc. nie jest związana z tym projektem, nie popiera go ani nie odpowiada za jego utrzymanie."
+  ]
 }

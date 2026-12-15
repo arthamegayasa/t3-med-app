@@ -1,4 +1,4 @@
-/** The verified history stays separate from drafts, including in a new discussion. */
+/** T3 Med: the verified history stays separate from drafts, including in a new discussion. */
 import type { MedPatientHome, MedVerifiedLab } from "@t3tools/contracts/med";
 import { MessageSquareTextIcon, PaperclipIcon, SquarePenIcon } from "lucide-react";
 import { useId, useState } from "react";
@@ -28,7 +28,7 @@ import { useUiStateStore } from "../uiStateStore";
 import { caseFacts, discussionPrompt, intakePrompt, verifiedResults } from "./medBrief";
 import { useMedEnvironmentId } from "./medData";
 import { MedLink } from "./MedLink";
-import { formatDay, newChatPrompt } from "./medLogic";
+import { formatDay, newChatPrompt, withSelection } from "./medLogic";
 import { valueLabel } from "./medPanelLogic";
 
 function Reading({
@@ -148,12 +148,7 @@ function DiscussCase({
                     aria-label={fact.title}
                     checked={selected.has(fact.key)}
                     onCheckedChange={(next) => {
-                      setSelected((previous) => {
-                        const copy = new Set(previous);
-                        if (next) copy.add(fact.key);
-                        else copy.delete(fact.key);
-                        return copy;
-                      });
+                      setSelected((previous) => withSelection(previous, fact.key, next));
                     }}
                   />
                   <span className="flex min-w-0 flex-col gap-1 break-words">

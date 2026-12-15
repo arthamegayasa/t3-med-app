@@ -5940,7 +5940,6 @@
   "cae675e4fe1f0bae": ["återställs om ", ["duration"]],
   "57b9b005b24f55c5": "Oformaterad text",
   "d09775b3946ffc98": "Assembly",
-  "2e90146a23faa738": "Fråga vad som helst. @ filer, $ färdigheter, / kommandon",
   "33d049d4935616a6": "Snabbmeny",
   "e692e031f82cd6d3": "Redigerare",
   "9cabf6351248fa9d": "Öppna i redigerare",
@@ -6542,7 +6541,6 @@
   "a3bf0c85c10be78d": "Sidochattar kan inte starta sidochattar.",
   "809d0e3585ae77f9": "Subagenttrådar kan inte starta sidochattar.",
   "2bf8fbd744403f7e": "Sidochattar är inte redo än. Försök igen om en stund.",
-  "d8eefaa63f4e7c6d": "Uppdatera den här miljöns T3 Code-server för att använda sidochattar.",
   "7ce4baaec52762dd": "Återgå till huvudfönstret för att starta en sidochatt.",
   "04c97ae61f290b83": "Sidochattar startar efter det första meddelandet.",
   "48b6684ebd5e0190": "Tillgängligt när trådens worktree har konfigurerats.",
@@ -6580,7 +6578,6 @@
   "f201ccf0028e4ba8": "Kataloger",
   "21909c9df33e218b": "Åtgärder",
   "3ec25100b0f3be83": "Senaste trådar",
-  "44f7c61f6dae5296": "Sök kommandon, projekt och trådar...",
   "12e3af154119250d": "Ange projektsökväg (t.ex. ~/projects/my-app)",
   "01130a32d8feeee2": "Sök...",
   "775104da56d9c000": "Ange sökväg (t.ex. ~/projects/my-app)",
@@ -6729,7 +6726,6 @@
   "8fc2e7e1744aa5e2": "Vidarebefordrade portar",
   "f844c41fac2d339c": "Aktuellt",
   "69154433587763c0": "Inga matchande åtgärder.",
-  "90c3a382ecefa0ce": "Inga matchande kommandon, projekt eller trådar.",
   "0462710704f77d56": "System",
   "4aba6b8ab9dc0484": "Ljust",
   "cfa1cbe98de1978a": "Mörkt",
@@ -15867,7 +15863,16 @@
   "e05df18a60c4310e": "Delad policy",
   "1a242d5421628927": "Styr om bakgrundsarbete får köras efter att ett prenumererat intervall har utlösts.",
   "77fdf9a4e5c0285d": "Uppdatera status för fjärrgrenar i bakgrunden.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "sekund", "other": "sekunder" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "sekund",
+        "other": "sekunder"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervall för leverantörshälsa",
   "bae66b38e31db722": "Uppdatera leverantörernas tillgänglighet, versioner och autentiseringsstatus. Uppdateringar av modellkatalogen följer leverantörens uppdateringskontroller.",
   "4105164e21ea3baf": "Strömövervakning av värd",
@@ -16096,7 +16101,6 @@
   "647aa17e2ff223b1": "Ta bort anslutning",
   "182883a609f139c2": "Fortsätt med ChatGPT",
   "6b9b6ebc5d641bc1": "Ditt ChatGPT-abonnemang är anslutet",
-  "8eadb8b01f860f30": "Kvalificerad användning i T3 Code använder ditt ChatGPT-abonnemang. Hantera din delade användning och eventuella kreditinställningar i ChatGPT.",
   "9fab133b45263f32": [
     {
       "i": 1,
@@ -16225,10 +16229,7 @@
   "73e395d4cb08ad28": "Installerar Codex.",
   "2d911c334e9f2a0d": "Kontrollerar Codex.",
   "cbbe7293960a5d6f": ["Använder ditt installerade Codex · v", ["version"], "."],
-  "8ab39dcbb580141d": ["Hanteras av T3 Code · v", ["version"], "."],
   "ce84e0c74d921247": "Använder ditt installerade Codex.",
-  "971ac9e4c3a1fbad": "Hanteras av T3 Code.",
-  "76b43259ce12e1d7": "T3 Code laddar ned och hanterar Codex åt dig.",
   "66f98835467ce801": "Slutför inloggningen...",
   "222f13f4adfb81ed": ["Fortsätt som ", ["email"], " hos OpenAI."],
   "ba40572040ee5f0f": "Slutför inloggningen i webbläsaren.",
@@ -16249,7 +16250,6 @@
   "06356117a40f80ea": "Återanslut konto",
   "564d9e9e3de4ea8d": "Kunde inte läsa konfigurationsstatusen för Codex. Återanslut och försök igen.",
   "9a12ec418f919ea5": "Sökväg till binärfil",
-  "1e1898a41b16669f": "Vald av T3 Code.",
   "5154ad8f04662671": "Sökväg till Codex-binärfilen",
   "3dade534f028d632": "Kunde inte läsa sökvägen till körmiljön",
   "9fe8ab688d5a67b8": "CODEX_HOME-sökväg",
@@ -16271,7 +16271,6 @@
     },
     "."
   ],
-  "631ca7968ee42f73": "Om inloggningen inte återvänder till T3 Code, klistra in URL:en från den sista localhost-sidan.",
   "90f46dbf8782cfde": "Anslut",
   "2c2103f711ffceb5": "Prova att logga in i webbläsaren",
   "f2400365e53495c3": "Andra sätt att ansluta",
@@ -17362,7 +17361,6 @@
   "0d1271defa812dae": "Öppna keybindings.json",
   "ba861fd9cbf4595e": "Anslut en miljö för att ändra kortkommandon.",
   "d2579ef5c9a5da83": "Den här anslutningen kan visa kortkommandon men inte ändra dem.",
-  "64b7e0256ef5677d": "T3 Code känner inte igen det här villkoret än. Det kan ändå sparas, men det kanske inte matchar om inte körmiljön tillhandahåller det.",
   "be1f3ea0fa490562": "Den senaste matchande bindningen vinner när båda villkoren kan gälla.",
   "bc73d7a0c9ccc021": "Rätta uttrycket ovan för att fortsätta redigera visuellt.",
   "7189314b73d9fe61": "Ej tilldelat",
@@ -17654,21 +17652,6 @@
   "9c44d877725e13a7": "Anslut till din server från din telefon eller surfplatta.",
   "a70037f5ab490816": ["Länk till ", ["store"]],
   "cdcdc54a444a3636": "Skanna med telefonens kamera.",
-  "3f2d35c74165d3fb": [
-    "Vi rekommenderar inte att du hanterar flera ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "-konton i T3 Code.",
-    " ",
-    {
-      "t": "a",
-      "i": 2,
-      "c": "Mer info"
-    }
-  ],
-  "b98758fde5f1896b": "Systemaviseringar när en tråd blir klar, misslyckas eller behöver indata eller godkännande. Gäller den här enheten medan T3 Code är öppen.",
   "8f3543ce0f2efc8f": "Aviseringar kräver en webbläsare som stöds via HTTPS, eller skrivbordsappen. Endast ljud är fortfarande tillgängligt.",
   "ef17f1556922239b": "Aviseringar är inte tillgängliga i den här webbläsaren. Endast ljud är fortfarande tillgängligt.",
   "9ee6f063bf6f5ed6": "Tillåt aviseringar i webbläsarens eller systemets inställningar och välj sedan det här alternativet igen. Endast ljud är fortfarande tillgängligt.",
@@ -19101,7 +19084,6 @@
   "4caaafb5bd6e5556": "Juridiskt",
   "3f03f3e80b3c8c28": "Hur vi hanterar dina data, inklusive de pseudonyma produktanvändningsdata som T3 Code samlar in.",
   "839480a750be0623": ["Hur vi hanterar dina data. ", ["telemetryOff"]],
-  "54519fa37a8ba2b2": "Meddelanden för beroenden, resurser och valfria verktyg som T3 Code använder.",
   "e39a57514be028e9": "Granska",
   "7c0512387c3a42ea": "Stable",
   "3476687eaa175b32": "Nightly",
@@ -20884,7 +20866,6 @@
   "d0e96f3fe761fab8": "Anpassad API-slutpunkt",
   "8666717172688da8": "Kontrollerar leverantörsstatus",
   "e855a298a345f695": "Väntar på att servern rapporterar detaljer om installation och autentisering.",
-  "c0e943a50a58a9bf": "Leverantören är installerad men inaktiverad för nya sessioner i T3 Code.",
   "0e32cc7d63961210": "Hittades inte",
   "f07b905ec4f8c3cb": "CLI:t hittades inte i PATH.",
   "08edaeb8f59af541": ["Inte autentiserad · ", ["method"]],
@@ -20968,7 +20949,6 @@
   "e3c934558953f8ae": "Delning och åtkomst",
   "cb42df13dee0dc91": "Hemligheter",
   "bc8eac5a8919c85d": "Underhåll",
-  "65be55ab7a5695a0": "Labs",
   "b9048fe222bb7936": "Om",
   "c9fdb65e43b1029c": "Röst",
   "b9bb3d505fb6423f": "Versioner och ärenden",
@@ -21851,13 +21831,6 @@
   "ef55990f7990c126": [["machine"], ": ", ["failure"]],
   "a7be9c004ebea0fa": ["Inte tillbaka efter ", ["minutes"], " minuter"],
   "2d7f09fb99b5c4a9": "Uppdateringen tillämpades inte",
-  "03deefc7f37055c1": [
-    "T3 Code har fortfarande ",
-    ["current"],
-    ". Installera ",
-    ["version"],
-    " igen med uppdateringsknappen."
-  ],
   "9e415f0ae5ad30e1": "Leverantörsuppdateringen avbröts",
   "aed147971ae54e39": "Kunde inte kopiera",
   "6f1987ad33d55517": ["Mättnad och ljusstyrka för ", ["label"]],
@@ -23262,5 +23235,85 @@
   "020d18c320e5dd3f": "Flytta ned",
   "f706aecb14cff5d5": ["Indata: ", ["tokens"], ", ", ["cached"], " cachade"],
   "4dfea773d58f15a8": ["Indata: ", ["tokens"]],
-  "a9de1f058a7e1f55": ["Utdata: ", ["tokens"]]
+  "a9de1f058a7e1f55": ["Utdata: ", ["tokens"]],
+  "0be9acc982a54793": ["Hanteras av ", ["app"], " · v", ["version"], "."],
+  "bd7a16e0e0d865fe": [
+    ["app"],
+    " har fortfarande ",
+    ["current"],
+    ". Installera ",
+    ["version"],
+    " igen med uppdateringsknappen."
+  ],
+  "063297032637bc41": [["app"], " laddar ned och hanterar Codex åt dig."],
+  "a68df2eecaa3c599": [
+    "Systemaviseringar när en tråd blir klar, misslyckas eller behöver indata eller godkännande. Gäller den här enheten medan ",
+    ["app"],
+    " är öppen."
+  ],
+  "6e7f6cc445b7f75d": [
+    "Om inloggningen inte återvänder till ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", klistra in URL:en från den sista localhost-sidan."
+  ],
+  "4c50bf1aea13e028": "Uppdatera den här miljöns T3 Med-server för att använda sidochattar.",
+  "fd68eb0d040b8850": ["Vald av ", ["app"], "."],
+  "e86e8d3dcfcbe2c3": ["Hanteras av ", ["app"], "."],
+  "577f5d059f15e57d": [
+    "Kvalificerad användning i ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " använder ditt ChatGPT-abonnemang. Hantera din delade användning och eventuella kreditinställningar i ChatGPT."
+  ],
+  "909059948b8512e8": [
+    "Meddelanden för beroenden, resurser och valfria verktyg som ",
+    ["app"],
+    " använder."
+  ],
+  "9b7c6379dea7e12d": [
+    "Leverantören är installerad men inaktiverad för nya sessioner i ",
+    ["app"],
+    "."
+  ],
+  "13439a67b22b9ac0": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " känner inte igen det här villkoret än. Det kan ändå sparas, men det kanske inte matchar om inte körmiljön tillhandahåller det."
+  ],
+  "9f8068384ecd7d78": [
+    "Vi rekommenderar inte att du hanterar flera ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "-konton i ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ".",
+    " ",
+    {
+      "t": "a",
+      "i": 3,
+      "c": "Mer info"
+    }
+  ],
+  "0c323d2c091c0d95": "Den här inställningen kräver en nyare version av T3 Med.",
+  "96c42e66442c01fa": "Ställ en fråga eller klistra in patientuppgifter",
+  "ebb8de621c6e2b26": [
+    "Inofficiell förgrening ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". T3 Tools, Inc. har ingen koppling till projektet och varken stöder eller underhåller det."
+  ]
 }

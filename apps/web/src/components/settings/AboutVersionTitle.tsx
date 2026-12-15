@@ -6,7 +6,10 @@ import { InlineButton } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
-export function AboutVersionTitle() {
+export function AboutVersionTitle({
+  label = APP_VERSION,
+  copyText = label,
+}: { readonly label?: string; readonly copyText?: string } = {}) {
   const gt = useGT();
   const { copyToClipboard } = useCopyToClipboard<void>({
     target: {
@@ -35,10 +38,10 @@ export function AboutVersionTitle() {
           render={
             <InlineButton
               tone="muted"
-              aria-label={gt`Copy version ${{ version: APP_VERSION }}`}
-              onClick={() => copyToClipboard(APP_VERSION, undefined)}
+              aria-label={gt`Copy version ${{ version: label }}`}
+              onClick={() => copyToClipboard(copyText, undefined)}
             >
-              {APP_VERSION}
+              {label}
             </InlineButton>
           }
           label={

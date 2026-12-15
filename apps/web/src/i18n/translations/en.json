@@ -5867,7 +5867,6 @@
   "cae675e4fe1f0bae": ["resets in ", ["duration"]],
   "57b9b005b24f55c5": "Plain text",
   "d09775b3946ffc98": "Assembly",
-  "2e90146a23faa738": "Ask anything. @ files, $ skills, / commands",
   "33d049d4935616a6": "Context menu",
   "e692e031f82cd6d3": "Editor",
   "9cabf6351248fa9d": "Open in editor",
@@ -6469,7 +6468,6 @@
   "a3bf0c85c10be78d": "Side chats cannot start side chats.",
   "809d0e3585ae77f9": "Subagent threads cannot start side chats.",
   "2bf8fbd744403f7e": "Side chats are not ready yet. Try again in a moment.",
-  "d8eefaa63f4e7c6d": "Update this environment's T3 Code server to use side chats.",
   "7ce4baaec52762dd": "Return to the main window to start a side chat.",
   "04c97ae61f290b83": "Side chats start after the first message.",
   "48b6684ebd5e0190": "Available once the thread's worktree is set up.",
@@ -6507,7 +6505,6 @@
   "f201ccf0028e4ba8": "Directories",
   "21909c9df33e218b": "Actions",
   "3ec25100b0f3be83": "Recent Threads",
-  "44f7c61f6dae5296": "Search commands, projects, and threads...",
   "12e3af154119250d": "Enter project path (e.g. ~/projects/my-app)",
   "01130a32d8feeee2": "Search...",
   "775104da56d9c000": "Enter path (e.g. ~/projects/my-app)",
@@ -6656,7 +6653,6 @@
   "8fc2e7e1744aa5e2": "Forwarded ports",
   "f844c41fac2d339c": "Current",
   "69154433587763c0": "No matching actions.",
-  "90c3a382ecefa0ce": "No matching commands, projects, or threads.",
   "0462710704f77d56": "System",
   "4aba6b8ab9dc0484": "Light",
   "cfa1cbe98de1978a": "Dark",
@@ -15751,7 +15747,16 @@
   "e05df18a60c4310e": "Shared policy",
   "1a242d5421628927": "Controls whether background work may run after a subscribed interval fires.",
   "77fdf9a4e5c0285d": "Refresh remote branch status in the background.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "second", "other": "seconds" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "second",
+        "other": "seconds"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Provider health interval",
   "bae66b38e31db722": "Refresh provider availability, versions, and auth state. Model catalog updates follow Provider update checks.",
   "4105164e21ea3baf": "Host power monitor",
@@ -15981,7 +15986,6 @@
   "647aa17e2ff223b1": "Remove connection",
   "182883a609f139c2": "Continue with ChatGPT",
   "6b9b6ebc5d641bc1": "Your ChatGPT plan is connected",
-  "8eadb8b01f860f30": "Eligible usage in T3 Code uses your ChatGPT plan. Manage your shared usage and any credit settings in ChatGPT.",
   "9fab133b45263f32": [
     {
       "i": 1,
@@ -16110,10 +16114,7 @@
   "73e395d4cb08ad28": "Installing Codex.",
   "2d911c334e9f2a0d": "Checking Codex.",
   "cbbe7293960a5d6f": ["Using your installed Codex · v", ["version"], "."],
-  "8ab39dcbb580141d": ["Managed by T3 Code · v", ["version"], "."],
   "ce84e0c74d921247": "Using your installed Codex.",
-  "971ac9e4c3a1fbad": "Managed by T3 Code.",
-  "76b43259ce12e1d7": "T3 Code downloads and manages Codex for you.",
   "66f98835467ce801": "Finishing sign-in...",
   "222f13f4adfb81ed": ["Continue as ", ["email"], " on OpenAI."],
   "ba40572040ee5f0f": "Finish signing in in your browser.",
@@ -16134,7 +16135,6 @@
   "06356117a40f80ea": "Reconnect account",
   "564d9e9e3de4ea8d": "Could not read Codex setup status. Reconnect and try again.",
   "9a12ec418f919ea5": "Binary path",
-  "1e1898a41b16669f": "Selected by T3 Code.",
   "5154ad8f04662671": "Codex binary path",
   "3dade534f028d632": "Could not read runtime path",
   "9fe8ab688d5a67b8": "CODEX_HOME path",
@@ -16156,7 +16156,6 @@
     },
     "."
   ],
-  "631ca7968ee42f73": "If sign-in doesn't return to T3 Code, paste the URL from the final localhost page.",
   "90f46dbf8782cfde": "Connect",
   "2c2103f711ffceb5": "Try sign-in in your browser",
   "f2400365e53495c3": "Other ways to connect",
@@ -17251,7 +17250,6 @@
   "0d1271defa812dae": "Open keybindings.json",
   "ba861fd9cbf4595e": "Connect an environment to change keybindings.",
   "d2579ef5c9a5da83": "This connection can view keybindings but cannot change them.",
-  "64b7e0256ef5677d": "T3 Code does not recognize this condition yet. It can still be saved, but it may not match unless the runtime provides it.",
   "be1f3ea0fa490562": "The most recent matching binding wins when both conditions can apply.",
   "bc73d7a0c9ccc021": "Fix the expression above to continue editing visually.",
   "7189314b73d9fe61": "Unassigned",
@@ -17543,21 +17541,6 @@
   "9c44d877725e13a7": "Connect to your server from your phone or tablet.",
   "a70037f5ab490816": [["store"], " link"],
   "cdcdc54a444a3636": "Scan with your phone camera.",
-  "3f2d35c74165d3fb": [
-    "We do not recommend managing multiple ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " accounts in T3 Code.",
-    " ",
-    {
-      "t": "a",
-      "i": 2,
-      "c": "More info"
-    }
-  ],
-  "b98758fde5f1896b": "System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while T3 Code is open.",
   "8f3543ce0f2efc8f": "Notifications need a supported browser over HTTPS, or the desktop app. Sound only is still available.",
   "ef17f1556922239b": "Notifications are unavailable in this browser. Sound only is still available.",
   "9ee6f063bf6f5ed6": "Allow notifications in your browser or system settings, then choose this option again. Sound only is still available.",
@@ -18987,7 +18970,6 @@
   "4caaafb5bd6e5556": "Legal",
   "3f03f3e80b3c8c28": "How we handle your data, including the pseudonymous product usage data T3 Code collects.",
   "839480a750be0623": ["How we handle your data. ", ["telemetryOff"]],
-  "54519fa37a8ba2b2": "Notices for dependencies, assets, and optional tools used by T3 Code.",
   "e39a57514be028e9": "Review",
   "7c0512387c3a42ea": "Stable",
   "3476687eaa175b32": "Nightly",
@@ -20734,7 +20716,6 @@
   "d0e96f3fe761fab8": "Custom API endpoint",
   "8666717172688da8": "Checking provider status",
   "e855a298a345f695": "Waiting for the server to report installation and authentication details.",
-  "c0e943a50a58a9bf": "This provider is installed but disabled for new sessions in T3 Code.",
   "0e32cc7d63961210": "Not found",
   "f07b905ec4f8c3cb": "CLI not detected on PATH.",
   "08edaeb8f59af541": ["Not authenticated · ", ["method"]],
@@ -20818,7 +20799,6 @@
   "e3c934558953f8ae": "Sharing & access",
   "cb42df13dee0dc91": "Secrets",
   "bc8eac5a8919c85d": "Maintenance",
-  "65be55ab7a5695a0": "Labs",
   "b9048fe222bb7936": "About",
   "c9fdb65e43b1029c": "Voice",
   "b9bb3d505fb6423f": "Source control & issues",
@@ -21694,13 +21674,6 @@
   "ef55990f7990c126": [["machine"], ": ", ["failure"]],
   "a7be9c004ebea0fa": ["Not back after ", ["minutes"], " minutes"],
   "2d7f09fb99b5c4a9": "Update did not apply",
-  "03deefc7f37055c1": [
-    "T3 Code is still on ",
-    ["current"],
-    ". Install ",
-    ["version"],
-    " again from the update button."
-  ],
   "9e415f0ae5ad30e1": "Provider update interrupted",
   "aed147971ae54e39": "Failed to copy",
   "6f1987ad33d55517": [["label"], " saturation and brightness"],
@@ -23121,5 +23094,86 @@
   "020d18c320e5dd3f": "Move down",
   "f706aecb14cff5d5": ["Input: ", ["tokens"], ", ", ["cached"], " cached"],
   "4dfea773d58f15a8": ["Input: ", ["tokens"]],
-  "a9de1f058a7e1f55": ["Output: ", ["tokens"]]
+  "a9de1f058a7e1f55": ["Output: ", ["tokens"]],
+  "96c42e66442c01fa": "Ask or paste patient data",
+  "4c50bf1aea13e028": "Update this environment's T3 Med server to use side chats.",
+  "ebb8de621c6e2b26": [
+    "Unofficial fork ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". T3 Tools, Inc. has no affiliation with this project and does not endorse or maintain it."
+  ],
+  "577f5d059f15e57d": [
+    "Eligible usage in ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " uses your ChatGPT plan. Manage your shared usage and any credit settings in ChatGPT."
+  ],
+  "0be9acc982a54793": ["Managed by ", ["app"], " · v", ["version"], "."],
+  "e86e8d3dcfcbe2c3": ["Managed by ", ["app"], "."],
+  "063297032637bc41": [["app"], " downloads and manages Codex for you."],
+  "fd68eb0d040b8850": ["Selected by ", ["app"], "."],
+  "6e7f6cc445b7f75d": [
+    "If sign-in doesn't return to ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", paste the URL from the final localhost page."
+  ],
+  "13439a67b22b9ac0": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " does not recognize this condition yet. It can still be saved, but it may not match unless the runtime provides it."
+  ],
+  "9f8068384ecd7d78": [
+    "We do not recommend managing multiple ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " accounts in",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ".",
+    " ",
+    {
+      "t": "a",
+      "i": 3,
+      "c": "More info"
+    }
+  ],
+  "a68df2eecaa3c599": [
+    "System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while ",
+    ["app"],
+    " is open."
+  ],
+  "0c323d2c091c0d95": "This setting requires a newer version of T3 Med.",
+  "9b7c6379dea7e12d": [
+    "This provider is installed but disabled for new sessions in ",
+    ["app"],
+    "."
+  ],
+  "909059948b8512e8": [
+    "Notices for dependencies, assets, and optional tools used by ",
+    ["app"],
+    "."
+  ],
+  "bd7a16e0e0d865fe": [
+    ["app"],
+    " is still on ",
+    ["current"],
+    ". Install ",
+    ["version"],
+    " again from the update button."
+  ]
 }

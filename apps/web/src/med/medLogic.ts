@@ -174,3 +174,11 @@ export function indexThreadPatients(
   }
   return changed ? next : previous;
 }
+
+/** Each checkbox updates its own selection without mutating the previous render. */
+export function withSelection(previous: ReadonlySet<string>, key: string, checked: boolean) {
+  const next = new Set(previous);
+  if (checked) next.add(key);
+  else next.delete(key);
+  return next;
+}
