@@ -32,9 +32,23 @@ const writeShim = (root: string, target: CliShimTarget) => {
   return shim;
 };
 
-const run = (shim: string, args: ReadonlyArray<string>, env: NodeJS.ProcessEnv = {}) =>
-  NodeChildProcess.spawnSync(shim, args, {
+// Git for Windows supplies a real POSIX shell where CreateProcess cannot launch a shebang.
+const gitShell =
+  NodePath.sep === "\\"
+    ? NodePath.resolve(
+        NodeChildProcess.execFileSync("git", ["--exec-path"], { encoding: "utf8" }).trim(),
+        "../../../bin/sh.exe",
+      )
+    : undefined;
+const run = (
+  shim: string,
+  args: ReadonlyArray<string>,
+  env: NodeJS.ProcessEnv = {},
+  cwd?: string,
+) =>
+  NodeChildProcess.spawnSync(gitShell ?? shim, gitShell ? [shim, ...args] : args, {
     encoding: "utf8",
+    cwd,
     env: { PATH: process.env.PATH, ...env },
   });
 
@@ -85,7 +99,11 @@ describe("renderCliShim", () => {
     const result = run(shim, ["--version"]);
     expect(result.status).toBe(3);
     expect(result.stdout).toContain(`appimage=${appImage}`);
-    const closedStdin = NodeChildProcess.spawnSync("sh", ["-c", '"$0" --version <&-', shim]);
+    const closedStdin = NodeChildProcess.spawnSync(gitShell ?? "sh", [
+      "-c",
+      '"$0" --version <&-',
+      shim,
+    ]);
     expect(closedStdin.status).toBe(3);
   });
 
@@ -149,7 +167,7 @@ describe("renderCliShim", () => {
     });
     expect(run(shim, []).stdout).toContain(`home=${root}/home`);
     expect(run(shim, [], { T3CODE_HOME: "/elsewhere" }).stdout).toContain("home=/elsewhere");
-    const relative = NodeChildProcess.spawnSync("./bin/t3", [], { cwd: root, encoding: "utf8" });
+    const relative = run("./bin/t3", [], {}, root);
     expect(relative.stdout).toContain(`cli=${shim}`);
   });
 

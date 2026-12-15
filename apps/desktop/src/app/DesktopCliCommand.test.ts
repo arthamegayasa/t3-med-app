@@ -1,3 +1,4 @@
+import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -44,7 +45,19 @@ const commandIn = (
     const fs = yield* FileSystem.FileSystem;
     const baseDir = input.baseDir ?? path.join(input.home, ".t3");
     yield* fs.makeDirectory(path.join(baseDir, "userdata"), { recursive: true });
+    const nativePath = yield* Path.Path.pipe(Effect.provide(NodePath.layer));
     const make = DesktopCliCommand.make.pipe(
+      // Windows symlinks need a drive for an absolute target. Keep the shell's view POSIX.
+      Effect.provideService(
+        FileSystem.FileSystem,
+        nativePath.sep === "\\" && !input.platform
+          ? {
+              ...fs,
+              symlink: (target, link) => fs.symlink(nativePath.resolve(target), link),
+              readLink: (link) => fs.readLink(link).pipe(Effect.map(posixName)),
+            }
+          : fs,
+      ),
       Effect.provideService(
         DesktopEnvironment.DesktopEnvironment,
         environmentFor(path, { ...input, baseDir }),
@@ -107,13 +120,24 @@ const fakePowerShell = (initial: string, inherited: Record<string, string> = {})
   return { registry, spawner };
 };
 
+// A drive letter would be two entries in the Linux PATH under test. Use a temporary
+// home on this checkout's drive and the POSIX path service for the Linux scenarios.
+const posixName = (file: string) => file.replace(/^[A-Za-z]:/u, "").replaceAll("\\", "/");
+const posixHome = (fs: FileSystem.FileSystem) =>
+  Effect.gen(function* () {
+    const platform = yield* HostProcess.Platform;
+    return posixName(
+      yield* fs.makeTempDirectoryScoped(platform === "win32" ? { directory: process.cwd() } : {}),
+    );
+  });
+
 it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
   it.effect("links the launcher onto PATH and removes only that link", () =>
     Effect.gen(function* () {
       const env: NodeJS.ProcessEnv = { PATH: "", SHELL: "/bin/zsh" };
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const home = yield* fs.makeTempDirectoryScoped();
+      const home = yield* posixHome(fs);
       const command = yield* commandIn({ home, env });
       const link = path.join(home, ".local", "bin", "t3");
 
@@ -124,12 +148,14 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
         launcherPath: null,
       });
       yield* command.installOnFirstLaunch;
-      expect((yield* command.state).installedPath).toBe(link);
+      // The fork never places a second t3 on the user's PATH at first launch.
+      expect((yield* command.state).installedPath).toBeNull();
+      expect(yield* fs.exists(link)).toBe(false);
       const installed = yield* command.install;
       expect(installed.installedPath).toBe(link);
       expect(installed.launcherPath).toBe(path.join(home, ".t3", "bin", "t3"));
       expect(installed.pathSetup).toEqual({ file: "~/.zshrc", added: false });
-      expect(yield* fs.readLink(link)).toBe(path.join(home, ".t3", "bin", "t3"));
+      expect(posixName(yield* fs.readLink(link))).toBe(path.join(home, ".t3", "bin", "t3"));
       expect((yield* command.install).installedPath).toBe(link);
 
       // Add to PATH appends one line, once, and keeps a final line with no newline intact.
@@ -154,7 +180,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       expect(yield* fs.exists(link)).toBe(false);
 
       // Also when first launch was put off (no shell PATH yet) and the user removed it meanwhile.
-      const laterHome = yield* fs.makeTempDirectoryScoped();
+      const laterHome = yield* posixHome(fs);
       const later = yield* commandIn({ home: laterHome, env });
       yield* later.install;
       yield* later.uninstall;
@@ -164,7 +190,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       // An app that ran before left its settings or launcher. Its user may have removed t3 or
       // chosen another, so first launch leaves it to Settings, where Install still works.
       for (const left of ["userdata/desktop-settings.json", "bin/t3"]) {
-        const upgradedHome = yield* fs.makeTempDirectoryScoped();
+        const upgradedHome = yield* posixHome(fs);
         const leftFile = path.join(upgradedHome, ".t3", left);
         yield* fs.makeDirectory(path.dirname(leftFile), { recursive: true });
         yield* fs.writeFileString(leftFile, `#!/bin/sh\n# ${DesktopCliShim.MARKER}\n`);
@@ -174,7 +200,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
         expect(yield* fs.exists(upgradedLink)).toBe(false);
         expect((yield* upgraded.install).installedPath).toBe(upgradedLink);
       }
-    }),
+    }).pipe(Effect.provide(NodePath.layerPosix)),
   );
 
   it.effect("never replaces or removes a t3 it did not create", () =>
@@ -182,7 +208,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       const env: NodeJS.ProcessEnv = { PATH: "", SHELL: "/bin/zsh" };
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const home = yield* fs.makeTempDirectoryScoped();
+      const home = yield* posixHome(fs);
       const command = yield* commandIn({ home, env });
       const theirs = path.join(home, ".local", "bin", "t3");
       yield* fs.makeDirectory(path.dirname(theirs), { recursive: true });
@@ -194,12 +220,14 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       expect(error.message).toContain("Another t3 command is already in");
       yield* command.uninstall;
       expect(yield* fs.readFileString(theirs)).toBe("npm's t3\n");
-      expect(yield* fs.readLink(path.join(home, "bin", "t3"))).toBe(path.join(home, "gone"));
+      expect(posixName(yield* fs.readLink(path.join(home, "bin", "t3")))).toBe(
+        path.join(home, "gone"),
+      );
 
       // A fresh install beside someone else's t3 (even off PATH or a dangling link) adds no second
       // t3 in ~/bin.
       for (const dangling of [false, true]) {
-        const besideHome = yield* fs.makeTempDirectoryScoped();
+        const besideHome = yield* posixHome(fs);
         const other = path.join(besideHome, ".local", "bin", "t3");
         yield* fs.makeDirectory(path.dirname(other), { recursive: true });
         yield* dangling
@@ -216,7 +244,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       expect((yield* Effect.flip(command.install)).message).toContain("Could not set up");
       yield* command.uninstall;
       expect(yield* fs.readFileString(launcher)).toBe("npm's t3\n");
-    }),
+    }).pipe(Effect.provide(NodePath.layerPosix)),
   );
 
   it.effect("leaves the Windows PATH alone when it cannot be read", () =>
@@ -226,6 +254,8 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       const userPath = "C:\\Users\\Me\\npm;%USERPROFILE%\\tools";
       const { registry, spawner } = fakePowerShell(userPath);
       const command = yield* commandIn({ home, platform: "win32" }, spawner);
+      yield* command.installOnFirstLaunch;
+      expect(registry).toMatchObject({ path: userPath, writes: 0 });
 
       registry.failReads = true;
       const error = yield* Effect.flip(command.install);

@@ -5,6 +5,7 @@ import * as NodePath from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 const execute = vi.hoisted(() => vi.fn());
 const startEffects = vi.hoisted(() => vi.fn());
+vi.mock("node:fs/promises", { spy: true });
 vi.mock("node:child_process", () => ({ execFile: execute }));
 vi.mock("./NativeCaptureFeedback.ts", () => ({ startNativeCaptureFeedback: startEffects }));
 vi.mock("electron", () => ({
@@ -67,8 +68,16 @@ afterEach(async () => {
   await NodeFSP.rm(directory, { recursive: true, force: true });
 });
 it("installs offline at a stable executable path and probes only capabilities", async () => {
+  // NTFS exposes the read-only bit only. Check the requested mode there, and
+  // also check the resulting executable permissions on POSIX filesystems.
   await setup.perform("install-hyprland-helper");
-  expect((await NodeFSP.stat(hyprlandCaptureExecutable(paths))).mode & 0o777).toBe(0o755);
+  expect(NodeFSP.writeFile).toHaveBeenCalledWith(expect.any(String), expect.any(Uint8Array), {
+    mode: 0o755,
+    flag: "wx",
+  });
+  const executable = hyprlandCaptureExecutable(paths);
+  expect(await NodeFSP.readFile(executable, "utf8")).toBe("bundled executable");
+  if (NodePath.sep !== "\\") expect((await NodeFSP.stat(executable)).mode & 0o777).toBe(0o755);
   expect(await setup.state()).toMatchObject({ status: "ready", feedbackAvailable: true });
   expect(execute.mock.calls.map(([file, args]) => [file, args])).toEqual([
     [hyprlandCaptureExecutable(paths), ["check"]],

@@ -3,6 +3,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeSqlite from "node:sqlite";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -95,7 +96,13 @@ const spawnSshLaunchedOwner = (userdata: string) =>
       await new Promise((resolve) => child.stdout.once("data", resolve));
       return child;
     }),
-    (child) => Effect.sync(() => child.kill("SIGKILL")),
+    (child) =>
+      Effect.promise(async () => {
+        if (child.exitCode !== null || child.signalCode !== null) return;
+        const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+        child.kill("SIGKILL");
+        await exited;
+      }),
   );
 
 describe("DesktopHomeOwner.reclaimHomeFromSshServer", () => {
@@ -105,6 +112,7 @@ describe("DesktopHomeOwner.reclaimHomeFromSshServer", () => {
         const fs = yield* FileSystem.FileSystem;
         const home = userdata.slice(0, -"/userdata".length);
         const owner = yield* spawnSshLaunchedOwner(userdata);
+        const windows = (yield* HostProcess.Platform) === "win32";
         const writeRuntime = (serverVersion: string) =>
           fs.writeFileString(
             `${userdata}/server-runtime.json`,
@@ -136,6 +144,15 @@ describe("DesktopHomeOwner.reclaimHomeFromSshServer", () => {
                 ),
           }),
         );
+        // The SSH probe needs POSIX ps. On Windows a matching pid file alone must
+        // never cause the app to terminate another process or take its launch lock.
+        if (windows) {
+          assert.isFalse(reclaimed);
+          assert.isNull(owner.exitCode ?? owner.signalCode);
+          assert.isFalse(yield* fs.exists(launchLock));
+          assert.isFalse(yield* DesktopHomeOwner.reclaimHomeFromSshServer());
+          return;
+        }
         assert.isTrue(reclaimed);
         if (owner.signalCode === null) {
           yield* Effect.promise(() => new Promise((resolve) => owner.once("exit", resolve)));
@@ -159,8 +176,9 @@ describe("DesktopHomeOwner.awaitHomeAvailable", () => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const home = userdata.slice(0, -"/userdata".length);
-        const runtimePath = `${userdata}/server-runtime.json`;
+        const runtimePath = (yield* Path.Path).join(userdata, "server-runtime.json");
         const owner = yield* spawnSshLaunchedOwner(userdata);
+        const windows = (yield* HostProcess.Platform) === "win32";
         yield* fs.makeDirectory(`${home}/ssh-launch/key`, { recursive: true });
         yield* fs.writeFileString(`${home}/ssh-launch/key/managed`, "managed\n");
         yield* fs.writeFileString(`${home}/ssh-launch/key/pid`, `${owner.pid}\n`);
@@ -172,20 +190,29 @@ describe("DesktopHomeOwner.awaitHomeAvailable", () => {
         });
 
         // The server writes its runtime metadata only after the first reclaim attempt found none.
+        let ownerReleased = false;
         const available = yield* DesktopHomeOwner.awaitHomeAvailable().pipe(
           Effect.provideService(FileSystem.FileSystem, {
             ...fs,
             readFileString: (file, encoding) =>
-              fs
-                .readFileString(file, encoding)
-                .pipe(
-                  Effect.tapError(() =>
-                    file === runtimePath ? fs.writeFileString(runtimePath, runtime) : Effect.void,
-                  ),
+              fs.readFileString(file, encoding).pipe(
+                // Windows cannot reclaim a POSIX process. Let the owner release
+                // its own lock after startup has read its late registration.
+                Effect.tap(() =>
+                  Effect.sync(() => {
+                    if (file === runtimePath && windows && !ownerReleased) {
+                      ownerReleased = owner.kill("SIGTERM");
+                    }
+                  }),
                 ),
+                Effect.tapError(() =>
+                  file === runtimePath ? fs.writeFileString(runtimePath, runtime) : Effect.void,
+                ),
+              ),
           }),
         );
         assert.isTrue(available);
+        assert.strictEqual(ownerReleased, windows);
         if (owner.signalCode === null) {
           yield* Effect.promise(() => new Promise((resolve) => owner.once("exit", resolve)));
         }

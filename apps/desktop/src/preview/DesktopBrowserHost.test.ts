@@ -1,8 +1,10 @@
+import * as NodePath from "@effect/platform-node/NodePath";
 import { describe, expect, it } from "@effect/vitest";
 import { DesktopBrowserEvent } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -215,9 +217,16 @@ const watchReplies = (
     return replies;
   });
 
+const downloadPaths = Effect.map(Path.Path, (path) => ({
+  directory: path.resolve("/srv/downloads"),
+  guid: path.resolve("/srv/downloads/guid-1"),
+  human: path.resolve("/srv/downloads/human"),
+})).pipe(Effect.provide(NodePath.layer));
+
 const enableDownloadEvents = (
   host: DesktopBrowserHost.DesktopBrowserHost["Service"],
   replies: Queue.Queue<number>,
+  downloadPath: string,
 ) =>
   Effect.gen(function* () {
     for (const [id, method, params] of [
@@ -225,7 +234,7 @@ const enableDownloadEvents = (
       [
         2,
         "Browser.setDownloadBehavior",
-        { behavior: "allowAndName", downloadPath: "/srv/downloads", eventsEnabled: true },
+        { behavior: "allowAndName", downloadPath, eventsEnabled: true },
       ],
     ] as const) {
       yield* host.handleCommandLine(
@@ -906,6 +915,7 @@ describe("DesktopBrowserHost", () => {
       const debuggee = makeDebuggee();
       host.attach(key, debuggee.tab);
       const replies = yield* watchReplies(host);
+      const downloadsFixture = yield* downloadPaths;
       const paths: Array<string> = [];
       const item = {
         setSavePath: (path: string) => void paths.push(path),
@@ -920,7 +930,7 @@ describe("DesktopBrowserHost", () => {
           message: encodeJson({
             id: 1,
             method: "Browser.setDownloadBehavior",
-            params: { behavior: "allowAndName", downloadPath: "/srv/downloads" },
+            params: { behavior: "allowAndName", downloadPath: downloadsFixture.directory },
           }),
         }),
       );
@@ -930,7 +940,7 @@ describe("DesktopBrowserHost", () => {
       debuggee.emit("Page.downloadWillBegin", { guid: "guid-1", suggestedFilename: "r.csv" });
       expect(host.placeDownload(makeDebuggee().tab.webContents, item)).toBe(false);
       expect(host.placeDownload(debuggee.tab.webContents, item)).toBe(true);
-      expect(paths).toEqual(["/srv/downloads/guid-1"]);
+      expect(paths).toEqual([downloadsFixture.guid]);
       expect(host.placeDownload(debuggee.tab.webContents, item)).toBe(false);
     }),
   );
@@ -944,7 +954,8 @@ describe("DesktopBrowserHost", () => {
         host.attach(key, debuggee.tab);
         const downloads: string[] = [];
         const replies = yield* watchReplies(host, [], downloads);
-        yield* enableDownloadEvents(host, replies);
+        const downloadsFixture = yield* downloadPaths;
+        yield* enableDownloadEvents(host, replies, downloadsFixture.directory);
 
         const copied = yield* Deferred.make<void>();
         let savePath = "";
@@ -961,7 +972,7 @@ describe("DesktopBrowserHost", () => {
             debuggee.tab.webContents,
             item as unknown as Electron.DownloadItem,
             (source, name) => {
-              expect([source, name]).toEqual(["/srv/downloads/human", "r.csv"]);
+              expect([source, name]).toEqual([downloadsFixture.human, "r.csv"]);
               return Deferred.await(copied);
             },
           ),
