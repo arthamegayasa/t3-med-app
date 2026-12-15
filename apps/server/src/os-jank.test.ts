@@ -65,7 +65,8 @@ effectIt.effect("falls back to existing CLI dirs when probes return no PATH", ()
     ];
 
     for (const testCase of cases) {
-      const home = yield* fileSystem.makeTempDirectoryScoped();
+      // Keep the Windows drive colon out of the simulated macOS PATH.
+      const home = yield* fileSystem.makeTempDirectoryScoped({ directory: "." });
       if (testCase.localBin) {
         yield* fileSystem.makeDirectory(`${home}/.local/bin`, { recursive: true });
       }
