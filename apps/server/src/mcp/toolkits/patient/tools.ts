@@ -294,7 +294,7 @@ const PatientUpcomingTool = Tool.make("patient_upcoming", {
 const PatientVerifyTool = Tool.make("patient_verify", {
   ...writing,
   description:
-    "Call this only with the reviewRef of drafts the doctor confirmed, from patient_file or the note in unfiltered patient_record. If stale, show current drafts and await fresh confirmation.",
+    "Call this for in-app approval after showing the doctor this thread's drafts and first 12 characters of reviewRef from patient_file or unfiltered patient_record. If stale, review afresh.",
   parameters: Schema.Struct({ reviewRef: Schema.optional(Schema.String) }),
   success: Schema.Struct({
     labsVerified: Schema.Number,

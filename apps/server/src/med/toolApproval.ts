@@ -14,10 +14,16 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
  * Whether a Codex elicitation is its own approval prompt for one patient tool call. The server
  * name is Codex's, and the tool name is the one Codex puts in the approval's metadata.
  */
-export const isPatientToolApproval = (payload: {
-  readonly serverName: string;
-  readonly _meta?: unknown;
-}): boolean =>
+export const isPatientToolApproval = (
+  payload: {
+    readonly serverName: string;
+    readonly _meta?: unknown;
+  },
+  runtimeMode: string,
+  appRequested: boolean,
+): boolean =>
+  !appRequested &&
+  runtimeMode === "approval-required" &&
   isRecord(payload._meta) &&
   payload._meta.codex_approval_kind === CODEX_TOOL_CALL_APPROVAL &&
   isPatientToolCall(payload.serverName, payload._meta.tool_name);

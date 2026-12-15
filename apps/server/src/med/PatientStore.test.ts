@@ -2802,6 +2802,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PatientStore", (
           plans: [{ title: "Repeat", type: "lab", due: "2026-03-10" }],
         });
       assert.strictEqual(yield* failureTag(file("1,2", 12)), "LabValueMismatchError");
+      assert.strictEqual(yield* failureTag(file("9.800", 9800)), "LabValueMismatchError");
+      assert.strictEqual(yield* failureTag(file("9.800", 9.8)), "LabValueMismatchError");
       assert.strictEqual(yield* failureTag(file("<0,5", 0.5)), "LabValueMismatchError");
       assert.deepInclude(yield* store.getPatientRecord({ patientId: patient.id }), {
         notes: [],
@@ -2809,6 +2811,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PatientStore", (
         plans: [],
       });
       const filed = yield* file("9.800", null);
+      assert.strictEqual(
+        yield* failureTag(
+          store.correctLab({
+            threadId: "thread-1",
+            labId: filed.labs[1]!.id,
+            value: 9800,
+            valueText: "9.800",
+          }),
+        ),
+        "LabValueMismatchError",
+      );
       assert.deepInclude(filed.labs[1]!, {
         valueText: "9.800",
         value: null,
@@ -3331,6 +3344,90 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PatientStore", (
     }).pipe(Effect.provide(layerStore)),
   );
 
+  it.effect("invalidates reviews across an identity edit or a round trip to another patient", () =>
+    Effect.gen(function* () {
+      const store = yield* PatientStore.PatientStore;
+      const patient = yield* store.createPatient({ name: "Example A", urn: "99-00-01" });
+      const other = yield* store.createPatient({ name: "Example B", urn: "99-00-02" });
+      const threadId = "thread-1";
+      const { note } = yield* fileLinked(store, {
+        threadId,
+        patientId: patient.id,
+        title: "Review",
+        labs: [{ testAsWritten: "LDL", value: 100, collected: "2026-01-10" }],
+        plans: [{ title: "Visit", due: "2026-01-12", type: "follow_up" }],
+      });
+      const read = store.getPatientRecord({ patientId: patient.id });
+      for (const edit of [
+        store.updatePatient(patient.id, { urn: "99-00-03" }),
+        store.updatePatient(patient.id, { name: "Example C" }),
+        store
+          .linkThread({ threadId, patientId: other.id })
+          .pipe(Effect.andThen(store.linkThread({ threadId, patientId: patient.id }))),
+      ]) {
+        const shown = yield* read;
+        const reviewRef = yield* store.threadReviewRef(note, shown);
+        yield* edit;
+        assert.strictEqual(yield* failureTag(store.verifyNote(note.id, shown)), "RowChangedError");
+        assert.strictEqual(
+          yield* failureTag(store.verifyThreadNote({ threadId, reviewRef })),
+          "ThreadReviewRequiredError",
+        );
+        const current = yield* read;
+        assert.notStrictEqual(current.labs[0]!.reviewVersion, shown.labs[0]!.reviewVersion);
+        assert.notStrictEqual(current.plans[0]!.reviewVersion, shown.plans[0]!.reviewVersion);
+      }
+      const fresh = yield* read;
+      yield* store.linkThread({ threadId, patientId: patient.id });
+      yield* store.updatePatient(patient.id, { name: "Example C", diagnoses: "Test" });
+      const reviewRef = yield* store.threadReviewRef(note, fresh);
+      assert.deepStrictEqual(yield* store.checkThreadReview({ threadId, reviewRef }), {
+        labCount: 1,
+        planCount: 1,
+      });
+      assert.strictEqual((yield* read).labs[0]!.status, "draft");
+      yield* store.verifyThreadNote({ threadId, reviewRef });
+      assert.strictEqual((yield* read).plans[0]!.status, "planned");
+    }).pipe(Effect.provide(layerStore)),
+  );
+
+  it.effect("rejects a whole review or Undo when a selected row was removed or closed", () =>
+    Effect.gen(function* () {
+      const store = yield* PatientStore.PatientStore;
+      const patient = yield* store.createPatient({ name: "Example A" });
+      const shown = yield* fileLinked(store, {
+        threadId: "thread-1",
+        patientId: patient.id,
+        title: "Review",
+        labs: [
+          { testAsWritten: "LDL", value: 100, collected: "2026-01-10" },
+          { testAsWritten: "HDL", value: 50, collected: "2026-01-10" },
+        ],
+        plans: [{ title: "Visit", due: "2026-01-12", type: "follow_up" }],
+      });
+      const read = store.getPatientRecord({ patientId: patient.id });
+      const labId = shown.labs[1]!.id;
+      const planId = shown.plans[0]!.id;
+      const noteId = shown.note.id;
+      yield* store.setLabRemoved({ labId, removed: true });
+      assert.strictEqual(yield* failureTag(store.verifyNote(noteId, shown)), "RowChangedError");
+      assert.strictEqual((yield* read).labs[0]!.status, "draft");
+      yield* store.setLabRemoved({ labId, removed: false });
+      const current = yield* read;
+      yield* store.updatePlan({ planId, status: "done" });
+      assert.strictEqual(yield* failureTag(store.verifyNote(noteId, current)), "RowChangedError");
+      assert.strictEqual((yield* read).labs[0]!.status, "draft");
+      yield* store.updatePlan({ planId, status: "open" });
+      const confirmed = yield* store.verifyNote(noteId, yield* read);
+      yield* store.setPlanRemoved({ planId, removed: true });
+      assert.strictEqual(
+        yield* failureTag(store.returnNoteRowsToDraft(noteId, confirmed.reviewed)),
+        "RowChangedError",
+      );
+      assert.strictEqual((yield* read).labs[0]!.status, "verified");
+    }).pipe(Effect.provide(layerStore)),
+  );
+
   it.effect("verifies exactly the rows the doctor was shown, and returns exactly those", () =>
     Effect.gen(function* () {
       const store = yield* PatientStore.PatientStore;
@@ -3401,12 +3498,25 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PatientStore", (
         labs: [lab("HDL", 45)],
       })).labs[0]!.id;
 
+      // A stale, unrelated or missing choice blocks the entire selection. After refreshing,
+      // the doctor may verify the two outstanding original rows without including the new one.
+      for (const invalid of [
+        waiting.draftLabRows[0]!,
+        elsewhere.labs[0]!,
+        { id: "no-such-lab", reviewVersion: "missing" },
+      ]) {
+        assert.strictEqual(
+          yield* failureTag(
+            store.verifyNote(noteId, {
+              labs: [invalid, ...waiting.draftLabRows.slice(1)],
+              plans: [waiting.draftPlanRows[0]!],
+            }),
+          ),
+          "RowChangedError",
+        );
+      }
       const verified = yield* store.verifyNote(noteId, {
-        labs: [
-          ...waiting.draftLabRows,
-          elsewhere.labs[0]!,
-          { id: "no-such-lab", reviewVersion: "missing" },
-        ],
+        labs: waiting.draftLabRows.slice(1),
         plans: [waiting.draftPlanRows[0]!],
       });
       assert.deepInclude(verified, {

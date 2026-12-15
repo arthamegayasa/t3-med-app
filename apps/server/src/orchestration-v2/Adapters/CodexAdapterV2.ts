@@ -7215,7 +7215,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             ) {
               return acceptance;
             }
-            if (isPatientToolApproval(payload)) return acceptance;
+            if (
+              isPatientToolApproval(
+                payload,
+                context.input.runtimePolicy.runtimeMode,
+                ownRequest !== undefined,
+              )
+            )
+              return acceptance;
 
             const nativeRequestId =
               payload.mode === "url"
