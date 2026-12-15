@@ -1,4 +1,4 @@
-// Grok Build uses the Cursor SDK in v0.1.16. Each patient chat keeps the credential
+// T3 Med: Grok Build uses the Cursor SDK in v0.1.16. Each patient chat keeps the credential
 // supplied by the server even when another workspace MCP server offers the same tool.
 import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { isPatientToolCall, MED_MCP_SERVER_NAME } from "@t3tools/contracts/med";
