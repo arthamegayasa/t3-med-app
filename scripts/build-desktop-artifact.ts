@@ -47,7 +47,7 @@ import { resolveTaggedSourceVersion } from "./lib/tagged-source-version.ts";
 import {
   applyMedWebIcons,
   MED_DESKTOP_ICON_ASSETS,
-  MED_WINDOWS_PAYLOAD_FILE_LIMIT,
+  medWindowsCacheCount,
   medStagePackageJson,
 } from "./med/desktop-package.ts";
 
@@ -3435,7 +3435,6 @@ export const validateWindowsPackagedPayload = Effect.fn(
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const fileLimit = input.fileLimit ?? WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT;
   const isFile = (filePath: string) =>
     fs.stat(filePath).pipe(
       Effect.map((stat) => stat.type === "File"),
@@ -3622,6 +3621,8 @@ export const validateWindowsPackagedPayload = Effect.fn(
     }
   }
 
+  const cacheFiles = yield* medWindowsCacheCount(resourcesDir);
+  const fileLimit = input.fileLimit ?? WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT + cacheFiles;
   const fileCount = yield* countPayloadFiles(packagedAppDir);
   if (fileCount > fileLimit) {
     return yield* new WindowsPackagedPayloadValidationError({
@@ -4319,7 +4320,6 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     yield* validateWindowsPackagedPayload({
       stageDistDir,
       appExecutableName: `${resolveDesktopProductName(appVersion)}.exe`,
-      fileLimit: MED_WINDOWS_PAYLOAD_FILE_LIMIT,
       targetArch: options.arch,
       appVersion,
       expectWslRuntime: bundlesWslRuntime({

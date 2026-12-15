@@ -1,3 +1,4 @@
+// T3 Med: only published stable commits qualify for integration.
 import { assert, it } from "vite-plus/test";
 import { officialTagCommit, pendingStableReleases, verifyUpstream } from "./check-stable.ts";
 

@@ -4,19 +4,84 @@
  * in `docs/t3-med/FORK.md`: the staged package is given the fork's identity and update feed, the
  * icons come from `assets/med`, and the built web client gets the fork's favicons.
  */
+import { statFile } from "@electron/asar";
 import { MED_UPDATE_FEED } from "@t3tools/shared/medRelease";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 
 import { MED_APP_ID, MED_PACKAGE_NAME, MED_PRODUCT_NAME } from "../lib/med-identity.ts";
 
-/**
- * Upstream allows 80 files in the unpacked Windows app, the count of its Linux-built package.
- * Built on Windows the package also carries the prepared compile cache (23 files at v0.1.10),
- * which only a host that can run the packaged app generates: 90 files in all.
- */
-export const MED_WINDOWS_PAYLOAD_FILE_LIMIT = 110;
+const decodeCacheManifest = Schema.decodeUnknownSync(
+  Schema.Struct({
+    format: Schema.Literal(1),
+    runtime: Schema.NonEmptyString,
+    entries: Schema.NonEmptyArray(
+      Schema.Struct({
+        file: Schema.String.check(Schema.isPattern(/^[a-f0-9]{8}$/)),
+        module: Schema.String.check(
+          Schema.isPattern(/^server\.asar\/apps\/server\/dist\/[A-Za-z0-9_.-]+\.mjs$/),
+        ),
+      }),
+    ),
+  }),
+);
+
+/** A host-built cache has one bytecode file per packaged module and its manifest. */
+export function validatedCacheCount(
+  manifest: unknown,
+  files: ReadonlyArray<string>,
+  hasModule: (name: string) => boolean,
+): number {
+  const { entries } = decodeCacheManifest(manifest);
+  const allowed = new Set(entries.map(({ file }) => file));
+  const modules = new Set(entries.map((entry) => entry.module));
+  if (
+    allowed.size !== entries.length ||
+    modules.size !== entries.length ||
+    files.length !== allowed.size + 1 ||
+    !files.includes("manifest.json") ||
+    files.some((file) => file !== "manifest.json" && !allowed.has(file)) ||
+    !entries.every((entry) => hasModule(entry.module))
+  )
+    throw new Error("The Windows server cache does not match the packaged server modules.");
+  return files.length;
+}
+
+class PreparedCacheError extends Schema.TaggedError<PreparedCacheError>()("PreparedCacheError", {
+  cause: Schema.Unknown,
+}) {}
+
+/** Cross builds omit the cache. Do not grant them, or unrelated files, any extra allowance. */
+export const medWindowsCacheCount = Effect.fn("medWindowsCacheCount")(function* (
+  resources: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const dir = path.join(resources, "server-compile-cache");
+  if (!(yield* fs.exists(dir))) return 0;
+  const files = yield* fs.readDirectory(dir);
+  const manifest = yield* fs
+    .readFileString(path.join(dir, "manifest.json"))
+    .pipe(Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown))));
+  for (const file of files) {
+    const info = yield* fs.stat(path.join(dir, file));
+    if (info.type !== "File" || Number(info.size) === 0) {
+      return yield* new PreparedCacheError({ cause: "Expected a non-empty server cache file." });
+    }
+  }
+  const asar = path.join(resources, "server.asar");
+  return yield* Effect.try({
+    try: () =>
+      validatedCacheCount(
+        manifest,
+        files,
+        (name) => "size" in statFile(asar, path.join(...name.split("/").slice(1))),
+      ),
+    catch: (cause) => new PreparedCacheError({ cause }),
+  });
+});
 
 export const MED_ARTIFACT_NAME = "T3-Med-${version}-${arch}.${ext}";
 

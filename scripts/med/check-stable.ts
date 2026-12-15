@@ -1,15 +1,16 @@
-/**
- * Maintainer command. Check the public release history without touching a checkout, a provider
- * or a patient profile. --verify is the release gate for the already integrated version.
- */
-// oxlint-disable effecttsgo/node-builtin-import -- Standalone Node CLI runs before the Med build.
-import * as NodeChildProcess from "node:child_process";
-import * as NodeProcess from "node:process";
-import * as NodeURL from "node:url";
+#!/usr/bin/env node
+// T3 Med: discover published stable releases or verify the source before packaging.
+import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { MED_UPSTREAM_COMMIT, MED_UPSTREAM_VERSION } from "@t3tools/shared/medRelease";
-import * as Effect from "effect/Effect";
-import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 import { compareSemverVersions } from "@t3tools/shared/semver";
+import * as Console from "effect/Console";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import { Command, Flag } from "effect/cli";
+import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 const REPOSITORY = "pingdotgg/t3code";
 const REMOTE = `https://github.com/${REPOSITORY}.git`;
@@ -68,83 +69,102 @@ export function verifyUpstream(pinned: string, official: string, merged: boolean
     throw new Error("The official source must be an ancestor of the Med release commit.");
 }
 
-function remoteCommit(tag: string): string {
-  if (!STABLE.test(tag)) throw new Error("Expected a stable T3 Code tag.");
+class ReleaseCheckError extends Schema.TaggedError<ReleaseCheckError>()("ReleaseCheckError", {
+  message: Schema.String,
+}) {}
+
+const checked = <A>(run: () => A) =>
+  Effect.try({
+    try: run,
+    catch: (cause) =>
+      new ReleaseCheckError({
+        message: cause instanceof Error ? cause.message : "T3 Code release check failed.",
+      }),
+  });
+
+const remoteCommit = Effect.fn("MedRelease.remoteCommit")(function* (tag: string) {
+  if (!STABLE.test(tag))
+    return yield* new ReleaseCheckError({ message: "Expected a stable T3 Code tag." });
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const ref = `refs/tags/${tag}`;
-  const listing = NodeChildProcess.execFileSync(
-    "git",
-    ["ls-remote", "--tags", REMOTE, ref, `${ref}^{}`],
-    {
-      encoding: "utf8",
-      timeout: 45_000,
-      env: { ...NodeProcess.env, GIT_TERMINAL_PROMPT: "0" },
-    },
-  );
-  return officialTagCommit(tag, listing);
-}
+  const listing = yield* spawner
+    .string(
+      ChildProcess.make("git", ["ls-remote", "--tags", REMOTE, ref, `${ref}^{}`], {
+        extendEnv: true,
+        env: { GIT_TERMINAL_PROMPT: "0" },
+      }),
+    )
+    .pipe(Effect.timeout("45 seconds"));
+  return yield* checked(() => officialTagCommit(tag, listing));
+});
 
-async function confirmedReleases(): Promise<ReadonlyArray<unknown>> {
+const confirmedReleases = Effect.fn("MedRelease.confirmedReleases")(function* () {
   const releases: unknown[] = [];
-  for (let page = 1; ; page++) {
-    const rows = await Effect.runPromise(
-      HttpClient.get(
-        `https://api.github.com/repos/${REPOSITORY}/releases?per_page=100&page=${page}`,
-        {
-          headers: { Accept: "application/vnd.github+json", "User-Agent": "T3-Med-maintainer" },
-        },
-      ).pipe(
-        Effect.flatMap(HttpClientResponse.filterStatusOk),
-        Effect.flatMap((response) => response.json),
-        Effect.timeout("30 seconds"),
-        Effect.provide(FetchHttpClient.layer),
-      ),
+  for (let page = 1; page <= 20; page++) {
+    const rows = yield* HttpClient.get(
+      `https://api.github.com/repos/${REPOSITORY}/releases?per_page=100&page=${page}`,
+      { headers: { Accept: "application/vnd.github+json", "User-Agent": "T3-Med-maintainer" } },
+    ).pipe(
+      Effect.flatMap(HttpClientResponse.filterStatusOk),
+      Effect.flatMap((response) => response.json),
+      Effect.timeout("30 seconds"),
     );
-    if (!Array.isArray(rows)) throw new Error("Invalid release list.");
+    if (!Array.isArray(rows))
+      return yield* new ReleaseCheckError({ message: "Invalid release list." });
     releases.push(...rows);
-    if (rows.some((row) => publishedTag(row) === TAG)) break;
-    if (rows.length < 100 || page >= 20)
-      throw new Error(`Could not confirm the integrated release ${TAG}.`);
+    if (rows.some((row) => publishedTag(row) === TAG)) return releases;
+    if (rows.length < 100) break;
   }
-  return releases;
-}
+  return yield* new ReleaseCheckError({
+    message: `Could not confirm the integrated release ${TAG}.`,
+  });
+});
 
-async function check(): Promise<void> {
-  const pending = pendingStableReleases(MED_UPSTREAM_VERSION, await confirmedReleases());
-  const next = pending.at(0);
-  NodeProcess.stdout.write(
-    `Integrated T3 Code ${TAG}. Pending stable releases: ${pending.join(", ") || "none"}.\n`,
+const run = Effect.fn("MedRelease.checkStable")(function* ({
+  verify,
+}: {
+  readonly verify: boolean;
+}) {
+  const releases = yield* confirmedReleases();
+  if (verify) {
+    const official = yield* remoteCommit(TAG);
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const status = yield* spawner.exitCode(
+      ChildProcess.make("git", ["merge-base", "--is-ancestor", official, "HEAD"]),
+    );
+    yield* checked(() => verifyUpstream(MED_UPSTREAM_COMMIT, official, status === 0));
+    return yield* Console.log(`Verified ${TAG} at ${official} in this Med checkout.`);
+  }
+  const pending = yield* checked(() => pendingStableReleases(MED_UPSTREAM_VERSION, releases));
+  yield* Console.log(
+    `Integrated T3 Code ${TAG}. Pending stable releases: ${pending.join(", ") || "none"}.`,
   );
+  const next = pending[0];
   if (next === undefined) return;
-  const sha = remoteCommit(next);
-  NodeProcess.stdout.write(
+  const sha = yield* remoteCommit(next);
+  yield* Console.log(
     `Next candidate: ${next} at ${sha}\n` +
       `https://github.com/${REPOSITORY}/releases/tag/${next}\n` +
-      "Follow docs/t3-med/BRANDING.md. Keep the Med installer and run the clinical and model gates before publishing.\n",
+      "Follow docs/t3-med/BRANDING.md. Keep the Med installer and run the clinical and model gates before publishing.",
   );
-}
+});
 
-async function main(): Promise<void> {
-  const args = NodeProcess.argv.slice(2);
-  if (args.length === 0) return check();
-  if (args.length !== 1 || args[0] !== "--verify")
-    throw new Error("Usage: node scripts/med/check-stable.ts [--verify]");
-  await confirmedReleases();
-  const official = remoteCommit(TAG);
-  const merged = NodeChildProcess.spawnSync("git", [
-    "merge-base",
-    "--is-ancestor",
-    official,
-    "HEAD",
-  ]);
-  verifyUpstream(MED_UPSTREAM_COMMIT, official, merged.status === 0);
-  NodeProcess.stdout.write(`Verified ${TAG} at ${official} in this Med checkout.\n`);
-}
+const command = Command.make(
+  "check-stable",
+  {
+    verify: Flag.Boolean("verify").pipe(
+      Flag.withDefault(false),
+      Flag.withDescription(
+        "Check that the published tag matches the integrated commit and is in the release history.",
+      ),
+    ),
+  },
+  run,
+);
 
-if (NodeProcess.argv[1] && import.meta.url === NodeURL.pathToFileURL(NodeProcess.argv[1]).href) {
-  await main().catch((error: unknown) => {
-    NodeProcess.stderr.write(
-      `${error instanceof Error ? error.message : "T3 Code release check failed."}\n`,
-    );
-    NodeProcess.exit(1);
-  });
+if (import.meta.main) {
+  Command.run(command, { version: MED_UPSTREAM_VERSION }).pipe(
+    Effect.provide(Layer.mergeAll(FetchHttpClient.layer, NodeServices.layer)),
+    NodeRuntime.runMain,
+  );
 }

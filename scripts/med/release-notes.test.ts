@@ -5,6 +5,7 @@ import { assert, describe, it } from "vite-plus/test";
 import {
   MED_RELEASE_DISCLAIMER,
   groupReleaseCommits,
+  medHistory,
   previousMedTag,
   renderReleaseNotes,
 } from "../lib/med-release-notes.ts";
@@ -55,6 +56,26 @@ describe("groupReleaseCommits", () => {
       "Record round two in FORK.md and BRANDING.md",
     ]);
   });
+});
+
+it("reads clinical changes and the upstream merge inside one Med pull request", () => {
+  const list = (range: string) => {
+    switch (range) {
+      case "med-v1..HEAD":
+        return ["base tip\tMerge pull request #23 from owner/med-upstream-0.1.16"];
+      case "base..tip":
+        return [
+          "base official\tMerge upstream v0.1.16 into med",
+          "integration\tfeat(med): review the result in context",
+        ];
+      default:
+        throw new Error("Never expand the upstream repository history");
+    }
+  };
+  const result = groupReleaseCommits(medHistory("med-v1..HEAD", list), "0.1.16");
+  assert.deepEqual(result.added, ["Review the result in context"]);
+  assert.deepEqual(result.merged, ["Merged T3 Code 0.1.16"]);
+  assert.deepEqual(result.changed, []);
 });
 
 describe("previousMedTag", () => {

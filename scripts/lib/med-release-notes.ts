@@ -42,8 +42,30 @@ const HOUSEKEEPING_TYPES: ReadonlySet<string> = new Set([
 const HOUSEKEEPING_SUBJECT =
   /^(?:record|write down|document)\b|\b(?:FORK|BRANDING|README|AGENTS)\.md\b/i;
 // `v0.1.11` is upstream's tag; `med-v2026.11.3` is the fork's.
-export const UPSTREAM_MERGE = /^Merge\b.*(?:\bupstream\b|\bT3 Code\b|(?<!med-)\bv\d+\.\d+\.\d+\b)/i;
+const UPSTREAM_MERGE =
+  /^Merge(?! pull request #)\b.*(?:\bupstream\b|\bT3 Code\b|(?<!med-)\bv\d+\.\d+\.\d+\b)/i;
 const UPSTREAM_VERSION = /(?<!med-)\bv?(\d+\.\d+\.\d+)\b/;
+
+/**
+ * A GitHub merge subject can name the Med branch `med-upstream-x.y.z`. Expand the
+ * branch once, keeping its real upstream merge as one entry and its clinical changes.
+ * Each line is produced by git log --first-parent --reverse --format=%P%x09%s.
+ */
+export function medHistory(
+  range: string,
+  list: (range: string) => ReadonlyArray<string>,
+): ReadonlyArray<ReleaseCommit> {
+  const parse = (line: string) => {
+    const [parents = "", ...title] = line.split("\t");
+    const [first, second] = parents.split(" ");
+    return { first, second, commit: { subject: title.join(" "), merge: second !== undefined } };
+  };
+  return list(range).flatMap((line) => {
+    const { first, second, commit } = parse(line);
+    if (!first || !second || UPSTREAM_MERGE.test(commit.subject)) return [commit];
+    return list(`${first}..${second}`).map((merged) => parse(merged).commit);
+  });
+}
 
 const sentence = (text: string): string => {
   const trimmed = text.trim().replace(/\s+/g, " ");

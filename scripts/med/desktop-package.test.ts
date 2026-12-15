@@ -1,7 +1,7 @@
 // T3 Med: the package electron-builder is given must be the fork's, updated from the fork only.
 import { assert, describe, it } from "vite-plus/test";
 
-import { medStagePackageJson } from "./desktop-package.ts";
+import { medStagePackageJson, validatedCacheCount } from "./desktop-package.ts";
 
 const upstreamStage = {
   name: "t3code",
@@ -70,5 +70,37 @@ describe("medStagePackageJson", () => {
     // A per-user install: no administrator, so an update installs without a prompt.
     assert.notProperty(stage.build.nsis, "perMachine");
     assert.deepEqual(stage.build.win, upstreamStage.build.win);
+  });
+});
+
+describe("Windows compile cache budget", () => {
+  const module = "server.asar/apps/server/dist/Verified.mjs";
+  const entry = { module, file: "abcd1234" };
+  const manifest = { format: 1, runtime: "electron-win32-x64", entries: [entry] };
+  const files = ["manifest.json", entry.file];
+  const exists = (name: string) => name === module;
+
+  it("grants one file for each bundled module and one for the prepared manifest", () => {
+    assert.equal(validatedCacheCount(manifest, files, exists), 2);
+  });
+  it("rejects unexpected files, missing modules, duplicate entries and traversal", () => {
+    assert.throws(() => validatedCacheCount(manifest, [...files, "extra.dll"], exists));
+    assert.throws(() => validatedCacheCount(manifest, ["manifest.json"], exists));
+    assert.throws(() => validatedCacheCount(manifest, files, () => false));
+    for (const entries of [
+      [entry, entry],
+      [entry, { ...entry, file: "deadbeef" }],
+      [{ ...entry, file: "../abcde" }],
+      [{ ...entry, module: "server.asar/apps/server/dist/../other.mjs" }],
+      [],
+    ]) {
+      assert.throws(() =>
+        validatedCacheCount(
+          { ...manifest, entries },
+          ["manifest.json", ...entries.map((item) => item.file)],
+          () => true,
+        ),
+      );
+    }
   });
 });
