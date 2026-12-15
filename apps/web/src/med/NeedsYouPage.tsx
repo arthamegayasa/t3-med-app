@@ -6,7 +6,7 @@ import { questionWaits } from "./medChangeLogic";
 import { needsYouAtom, useMedQuery, useToday } from "./medData";
 import { draftsLabel, formatDay } from "./medLogic";
 import { MedLink } from "./MedLink";
-import { NoteDraftRows, NoteWaitingActions } from "./MedNoteActions";
+import { NoteWaitingActions } from "./MedNoteActions";
 import { MedPage } from "./MedPage";
 
 export function NeedsYouPage() {
@@ -25,32 +25,29 @@ export function NeedsYouPage() {
             patients.map(({ patient, draftLabs, draftPlans, notes }) => (
               <section key={patient.id} className="flex flex-col gap-1">
                 <MedPage.Lead>
-                  <span className="flex min-w-0 items-baseline gap-2">
+                  <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5">
                     <MedLink
                       to="/patients/$patientId"
                       params={{ patientId: patient.id }}
-                      className="min-w-0 truncate text-foreground text-sm hover:underline"
+                      className="min-w-0 wrap-anywhere text-foreground text-sm hover:underline"
                     >
                       {patient.name}
                     </MedLink>
                     <MedPage.Urn urn={patient.urn} />
+                    <span className="sm:ml-auto">{draftsLabel(draftLabs, draftPlans)}</span>
                   </span>
-                  <span className="shrink-0">{draftsLabel(draftLabs, draftPlans)}</span>
                 </MedPage.Lead>
                 <MedPage.List aria-label={`What needs you for ${patient.name}`}>
                   {notes.map((note) => (
                     <MedPage.ThreadRow
                       key={note.id}
                       threadId={note.threadId}
-                      below={
-                        <>
-                          <NoteDraftRows note={note} />
-                          <NoteWaitingActions note={note} patientName={patient.name} />
-                        </>
-                      }
+                      below={<NoteWaitingActions note={note} patientName={patient.name} />}
                     >
                       <span className="flex min-w-0 flex-1 flex-col">
-                        <MedPage.Primary>{note.title}</MedPage.Primary>
+                        <MedPage.Primary className="whitespace-normal wrap-anywhere">
+                          {note.title}
+                        </MedPage.Primary>
                         {questionWaits(note) ? (
                           <MedPage.Detail>{note.needsYou.trim()}</MedPage.Detail>
                         ) : null}

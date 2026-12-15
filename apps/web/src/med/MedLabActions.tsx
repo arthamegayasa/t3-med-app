@@ -58,12 +58,17 @@ interface Stamp {
 
 // `ifUpdatedAt` is sent by an undo: the row as the undone change left it, or nothing is done.
 const setVerified =
-  (labId: string, verified: boolean, ifUpdatedAt?: string): MedSend<Stamp> =>
+  (
+    labId: string,
+    verified: boolean,
+    reviewVersion: string,
+    ifUpdatedAt?: string,
+  ): MedSend<Stamp & { readonly reviewVersion: string }> =>
   (client) =>
     client.patients.setLabVerified({
       headers: {},
       params: { labId },
-      payload: { verified, ...(ifUpdatedAt === undefined ? {} : { ifUpdatedAt }) },
+      payload: { verified, reviewVersion, ...(ifUpdatedAt === undefined ? {} : { ifUpdatedAt }) },
     });
 
 export const setLabRemoved =
@@ -283,22 +288,22 @@ export function LabRowActions({ lab, today }: { readonly lab: MedLab; readonly t
   const run: Record<LabAction, () => void> = {
     verify: () =>
       void actOnMed({
-        send: setVerified(lab.id, true),
+        send: setVerified(lab.id, true, lab.reviewVersion),
         done: `Verified ${name}`,
         failed: "Could not verify this result",
-        undo: ({ updatedAt }) => ({
-          send: setVerified(lab.id, false, updatedAt),
+        undo: ({ updatedAt, reviewVersion }) => ({
+          send: setVerified(lab.id, false, reviewVersion, updatedAt),
           done: `${name} is a draft again`,
           failed: "Could not return it to draft",
         }),
       }),
     unverify: () =>
       void actOnMed({
-        send: setVerified(lab.id, false),
+        send: setVerified(lab.id, false, lab.reviewVersion),
         done: `${name} is a draft again`,
         failed: "Could not return it to draft",
-        undo: ({ updatedAt }) => ({
-          send: setVerified(lab.id, true, updatedAt),
+        undo: ({ updatedAt, reviewVersion }) => ({
+          send: setVerified(lab.id, true, reviewVersion, updatedAt),
           done: `Verified ${name}`,
           failed: "Could not verify this result",
         }),

@@ -230,7 +230,12 @@ function Detail({ className, ...props }: ComponentProps<"span">) {
 /** The URN beside a patient's name, which tells two patients of one name apart. */
 function Urn({ urn, className }: { readonly urn: string | null; readonly className?: string }) {
   return (
-    <span className={cn("shrink-0 text-muted-foreground text-xs tabular-nums", className)}>
+    <span
+      className={cn(
+        "max-w-full shrink-0 wrap-anywhere text-muted-foreground text-xs tabular-nums",
+        className,
+      )}
+    >
       {urn === null ? "No URN" : `URN ${urn}`}
     </span>
   );

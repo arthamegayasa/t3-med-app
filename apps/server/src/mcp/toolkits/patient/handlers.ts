@@ -1,9 +1,11 @@
 import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Tracer from "effect/Tracer";
 
 import * as PatientStore from "../../../med/PatientStore.ts";
+import * as McpClientInput from "../../McpClientInput.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { INBOX, PatientToolkit } from "./tools.ts";
@@ -37,10 +39,17 @@ const urnTaken = ({ urn, patientId, patientName, status }: PatientStore.PatientU
     }),
   );
 
-const callingThread = McpInvocationContext.McpInvocationContext.pipe(
+const threadScope = McpInvocationContext.McpInvocationContext.pipe(
   Effect.flatMap((scope) => McpInvocationContext.requireThreadScope(scope, "This tool")),
-  Effect.map((scope) => scope.thread.threadId),
 );
+const callingThread = threadScope.pipe(Effect.map((scope) => scope.thread.threadId));
+
+const manualReview = () =>
+  new OrchestratorMcpFailure({
+    code: "invalid_request",
+    message:
+      "No in-app approval from the doctor. Nothing was verified. Ask the doctor to review the drafts in Needs you.",
+  });
 
 const patientSummary = (patient: PatientStore.Patient) => ({
   patientId: patient.id,
@@ -101,18 +110,16 @@ const noteResult = (note: PatientStore.Note) => ({
   date: note.date,
   kind: note.kind,
   summary: note.summary,
-  needsYou: note.needsYou,
+  needsYou: note.needsYouHandledAt === null ? note.needsYou : "",
 });
 
-// What waits for the doctor: a question marked as handled is not asked of them again.
 const waitingNote = (note: PatientStore.WaitingNote) => ({
   ...noteResult(note),
-  needsYou: note.needsYouHandledAt === null ? note.needsYou : "",
   draftLabs: note.draftLabs,
   draftPlans: note.draftPlans,
 });
 
-// Each handler makes one store call: a thread is linked, and a message filed, in one transaction.
+// Linking and filing use one transaction. Review references use only the rows in the reply.
 const handlers = {
   patient_find: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
@@ -144,7 +151,7 @@ const handlers = {
     Effect.gen(function* () {
       const store = yield* PatientStore.PatientStore;
       return yield* store
-        .updatePatient(patientId, fields)
+        .updatePatient(patientId, fields, yield* callingThread)
         .pipe(
           Effect.map(patientDetails),
           Effect.catchTags({ PatientUrnTakenError: urnTaken }),
@@ -166,6 +173,7 @@ const handlers = {
       return {
         noteId: filed.note.id,
         patientId: filed.note.patientId,
+        reviewRef: yield* store.threadReviewRef(filed.note, filed),
         labs: filed.labs.map(labResult),
         plans: filed.plans.map(planResult),
       };
@@ -174,13 +182,20 @@ const handlers = {
   patient_record: McpToolAccess.readsAsCaller((input) =>
     Effect.gen(function* () {
       const store = yield* PatientStore.PatientStore;
+      const threadId = yield* callingThread;
       const record = yield* store.getPatientRecord(input).pipe(Effect.mapError(refused));
+      const ownNote =
+        input.test === undefined
+          ? record.notes.find((note) => note.threadId === threadId)
+          : undefined;
+      const reviewRef = ownNote ? yield* store.threadReviewRef(ownNote, record) : null;
       return {
         patient: patientDetails(record.patient),
         labs: record.labs.map(labResult),
         plans: record.plans.map(planResult),
         notes: record.notes.map((note) => ({
           ...noteResult(note),
+          reviewRef: note === ownNote ? reviewRef : null,
           files: note.files.map(({ name, path }) => ({ name, path })),
         })),
       };
@@ -214,12 +229,36 @@ const handlers = {
       };
     }),
   ),
-  patient_verify: McpToolAccess.actsAsCaller(() =>
+  patient_verify: McpToolAccess.actsAsCaller(({ reviewRef }) =>
     Effect.gen(function* () {
       const store = yield* PatientStore.PatientStore;
-      return yield* store
-        .verifyThreadNote({ threadId: yield* callingThread })
+      const { thread } = yield* threadScope;
+      const review = { threadId: thread.threadId, reviewRef };
+      const { labCount, planCount } = yield* store
+        .checkThreadReview(review)
         .pipe(Effect.mapError(refused));
+      // Some adapters trust the MCP client's reply alone. Clinical verification always needs the app's answer.
+      const sessions = Option.getOrUndefined(
+        yield* Effect.serviceOption(McpClientInput.McpClientInput),
+      )?.sessions;
+      if (
+        !reviewRef ||
+        !sessions ||
+        !(yield* sessions.areApprovalRequestsShown(thread.providerInstanceId))
+      ) {
+        return yield* manualReview();
+      }
+      // Adapters answer all pending requests matching the message, even for concurrent calls.
+      const request = (yield* randomUuidV4).slice(0, 8);
+      const approval = yield* McpClientInput.askApproval({
+        key: "patient-verify",
+        state: `patient-verify:${reviewRef}`,
+        message: `Verify this thread's drafts (version ${reviewRef.slice(0, 12)}, labs ${labCount}, plans ${planCount})? This activates the patient if new. Approve only if you reviewed this exact set and the version matches. Otherwise, decline and review in Needs you. Request ${request}.`,
+      });
+      if (approval !== "accepted") {
+        return yield* manualReview();
+      }
+      return yield* store.verifyThreadNote(review).pipe(Effect.mapError(refused));
     }),
   ),
   patient_move_note: McpToolAccess.actsAsCaller(({ patientId }) =>

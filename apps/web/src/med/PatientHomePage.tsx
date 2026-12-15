@@ -1,15 +1,14 @@
 /** T3 Med: one patient: who they are, a new chat about them, and their earlier chats. */
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { type ScopedProjectRef, ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts";
 import type { MedPatientHome } from "@t3tools/contracts/med";
-import { SquarePenIcon } from "lucide-react";
-import { useId, useState } from "react";
+import { useState } from "react";
 
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
-import { resolveDefaultProjectRef, useNewThreadHandler } from "../hooks/useHandleNewThread";
-import { useProjects, useQuietThreadShell } from "../state/entities";
-import { useUiStateStore } from "../uiStateStore";
+import { useQuietThreadShell } from "../state/entities";
+import { PatientChatActions, VerifiedResults } from "./MedPatientBrief";
+import { MedLink } from "./MedLink";
 import { actOnMed } from "./medActions";
 import { questionWaits } from "./medChangeLogic";
 import {
@@ -20,7 +19,7 @@ import {
   useMedQuery,
   useToday,
 } from "./medData";
-import { ageOn, draftsLabel, earlierChats, formatDay, newChatPrompt } from "./medLogic";
+import { ageOn, draftsLabel, earlierChats, formatDay } from "./medLogic";
 import { NoteRowActions } from "./MedNoteActions";
 import { MedPage } from "./MedPage";
 import { PlanRowActions } from "./MedPlanActions";
@@ -46,55 +45,6 @@ export function PatientFacts({
       <Badge variant="outline" size="sm">
         {STATUS_LABEL[patient.status]}
       </Badge>
-    </div>
-  );
-}
-
-/** Where a chat about a patient starts: the first project of the environment their data is in. */
-function useMedProjectRef(): ScopedProjectRef | null {
-  const environmentId = useMedEnvironmentId();
-  const projects = useProjects();
-  const projectOrder = useUiStateStore((store) => store.projectOrder);
-  return resolveDefaultProjectRef(
-    projects.filter((project) => project.environmentId === environmentId),
-    projectOrder,
-    // No last-used project: a patient chat starts in the first project, by the sidebar order.
-    null,
-  );
-}
-
-/**
- * Opens a draft whose composer already names the patient by URN. Nothing links the draft to
- * the patient: the agent does, from that URN, when the doctor sends the message.
- */
-function NewChatButton({ patient }: { readonly patient: MedPatientHome["patient"] }) {
-  const projectRef = useMedProjectRef();
-  const openDraft = useNewThreadHandler();
-  const reasonId = useId();
-  const prompt = newChatPrompt(patient);
-  const unavailable =
-    prompt === null
-      ? "This patient has no URN yet, and a chat started here names them by URN."
-      : projectRef === null
-        ? "Add a project on this machine to start a chat."
-        : null;
-  return (
-    <div className="flex flex-wrap items-center gap-3">
-      <Button
-        disabled={unavailable !== null}
-        aria-describedby={unavailable === null ? undefined : reasonId}
-        onClick={() => {
-          if (projectRef !== null && prompt !== null) void openDraft(projectRef, { prompt });
-        }}
-      >
-        <SquarePenIcon aria-hidden />
-        New chat
-      </Button>
-      {unavailable === null ? null : (
-        <span id={reasonId} className="text-muted-foreground text-sm">
-          {unavailable}
-        </span>
-      )}
     </div>
   );
 }
@@ -177,7 +127,10 @@ export function PatientHomePage({ patientId }: { readonly patientId: string }) {
   const query = useMedQuery(patientHomeAtom(patientId));
   const today = useToday();
   const mayChange = useMedMayChange();
-  if (query.failure?._tag === "MedPatientNotFoundError") {
+  if (
+    query.failure?._tag === "MedPatientNotFoundError" ||
+    (query.data && query.data.patient.id !== patientId)
+  ) {
     return (
       <MedPage.Root title="Patient" underPatients>
         <MedPage.Note>This patient is not in T3 Med. Pick one from Patients.</MedPage.Note>
@@ -187,22 +140,59 @@ export function PatientHomePage({ patientId }: { readonly patientId: string }) {
   return (
     <MedPage.Root title={query.data?.patient.name ?? "Patient"} underPatients>
       <MedPage.Query query={query}>
-        {({ patient, notes, threads, draftLabs, draftPlans, upcomingPlans }) => {
+        {(home) => {
+          const { patient, notes, threads, draftLabs, draftPlans, upcomingPlans } = home;
           const drafts = draftsLabel(draftLabs, draftPlans);
           const chats = earlierChats(notes, threads);
           return (
             <>
               <div className="flex flex-col gap-1.5 px-2.5 pt-4">
-                <h2 className="m-0 font-semibold text-2xl tracking-tight">{patient.name}</h2>
+                <h2 className="m-0 font-semibold text-2xl tracking-tight wrap-anywhere">
+                  {patient.name}
+                </h2>
                 <PatientFacts patient={patient} today={today} />
-                {drafts === null ? null : (
-                  <p className="m-0 text-muted-foreground text-sm">{drafts} to check.</p>
-                )}
+                {patient.diagnoses.trim() !== "" ? (
+                  <p className="m-0 whitespace-pre-line break-words text-sm">{patient.diagnoses}</p>
+                ) : null}
+                {drafts !== null || notes.some(questionWaits) ? (
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <MedLink to="/needs-you" className="text-sm text-primary hover:underline">
+                      {drafts === null ? "Review open questions" : `Review ${drafts}`}
+                    </MedLink>
+                    {notes.some(questionWaits) ? (
+                      <Badge variant="info" size="sm">
+                        Needs you
+                      </Badge>
+                    ) : null}
+                  </div>
+                ) : null}
               </div>
               <div className="flex flex-wrap items-center gap-2 px-2.5">
-                <NewChatButton patient={patient} />
+                {mayChange && query.error === null ? (
+                  <PatientChatActions key={patient.id} home={home} />
+                ) : null}
                 <PatientControls patient={patient} />
               </div>
+              <VerifiedResults home={home} today={today} />
+              {upcomingPlans.length === 0 ? null : (
+                <section className="flex flex-col gap-1 pt-2">
+                  <MedPage.Lead ends={mayChange ? "menu" : "chevron"}>
+                    <span>Plans</span>
+                    <span>Due</span>
+                  </MedPage.Lead>
+                  <MedPage.List aria-label="Plans">
+                    {upcomingPlans.map((plan) => (
+                      <MedPlanRow
+                        key={plan.id}
+                        plan={plan}
+                        today={today}
+                        showStatus
+                        actions={mayChange ? <PlanRowActions plan={plan} /> : undefined}
+                      />
+                    ))}
+                  </MedPage.List>
+                </section>
+              )}
               <section className="flex flex-col gap-1 pt-2">
                 <MedPage.Lead ends={mayChange ? "chevron-menu" : "chevron"}>
                   <span>Earlier chats</span>
@@ -250,25 +240,6 @@ export function PatientHomePage({ patientId }: { readonly patientId: string }) {
                   </MedPage.List>
                 )}
               </section>
-              {upcomingPlans.length === 0 ? null : (
-                <section className="flex flex-col gap-1 pt-2">
-                  <MedPage.Lead ends={mayChange ? "menu" : "chevron"}>
-                    <span>Plans</span>
-                    <span>Due</span>
-                  </MedPage.Lead>
-                  <MedPage.List aria-label="Plans">
-                    {upcomingPlans.map((plan) => (
-                      <MedPlanRow
-                        key={plan.id}
-                        plan={plan}
-                        today={today}
-                        showStatus
-                        actions={mayChange ? <PlanRowActions plan={plan} /> : undefined}
-                      />
-                    ))}
-                  </MedPage.List>
-                </section>
-              )}
               <MedRemoved patientId={patient.id} />
             </>
           );

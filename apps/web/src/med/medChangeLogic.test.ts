@@ -23,6 +23,8 @@ import {
 
 const lab: MedLab = {
   id: "l1",
+  reviewVersion: "lab-v1",
+  lab: "Example lab",
   labTestId: "test-ldl",
   testId: "ldl",
   testName: "LDL cholesterol",
@@ -90,10 +92,10 @@ describe("labCorrectionOf", () => {
     });
   });
 
-  it("asks for the number when the text reads two ways, and refuses a pair that disagrees", () => {
+  it("keeps an ambiguous reading as text unless a matching number is entered", () => {
     const ambiguous = followWritten(form, "9.800");
     expect(labCorrectionOf(lab, ambiguous)).toEqual({
-      problem: "9.800 reads as 9.8 or 9800. Enter the number used for comparison.",
+      change: { value: null, valueText: "9.800" },
     });
     expect(labCorrectionOf(lab, { ...ambiguous, number: "9800" })).toEqual({
       change: { value: 9800, valueText: "9.800" },
@@ -169,6 +171,8 @@ describe("a note's drafts", () => {
   const note = {
     draftLabRows: [
       {
+        ...lab,
+        value: 162,
         id: "l1",
         testName: "LDL cholesterol",
         valueText: "162",
@@ -176,14 +180,27 @@ describe("a note's drafts", () => {
         collected: "2026-11-06",
       },
       {
+        ...lab,
         id: "l2",
+        reviewVersion: "lab-v2",
+        testAsWritten: "Anti-dsDNA",
+        referenceRange: "",
+        value: null,
         testName: "Anti-dsDNA",
         valueText: "negative",
         unit: "",
         collected: "2026-11-06",
       },
     ],
-    draftPlanRows: [{ id: "pl1", title: "Clinic visit", due: "2026-11-25" }],
+    draftPlanRows: [
+      {
+        id: "pl1",
+        reviewVersion: "plan-v1",
+        noteId: "note-1",
+        title: "Clinic visit",
+        due: "2026-11-25",
+      },
+    ],
   };
 
   it("names each draft, and verifies the rows listed and no others", () => {
@@ -192,7 +209,13 @@ describe("a note's drafts", () => {
       "Anti-dsDNA negative, 6 Nov",
     ]);
     expect(draftPlanLabel(note.draftPlanRows[0]!, "2026-11-17")).toBe("Clinic visit, due 25 Nov");
-    expect(noteRowsOf(note)).toEqual({ labIds: ["l1", "l2"], planIds: ["pl1"] });
+    expect(noteRowsOf(note)).toEqual({
+      labs: [
+        { id: "l1", reviewVersion: "lab-v1" },
+        { id: "l2", reviewVersion: "lab-v2" },
+      ],
+      plans: [{ id: "pl1", reviewVersion: "plan-v1" }],
+    });
     expect(rowsLabel(noteRowsOf(note))).toBe("2 results and 1 plan");
     expect(rowsLabel({ labIds: ["l1"], planIds: [] })).toBe("1 result");
     expect(rowsLabel({ labIds: [], planIds: [] })).toBeNull();
@@ -259,6 +282,8 @@ describe("row actions", () => {
 
 describe("planChangeOf", () => {
   const plan: MedPlan = {
+    noteId: "note-1",
+    reviewVersion: "plan-v1",
     id: "p1",
     patientId: "patient-1",
     title: "Clinic visit",

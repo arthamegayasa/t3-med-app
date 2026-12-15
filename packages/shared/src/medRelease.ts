@@ -19,7 +19,9 @@ export const MED_RELEASE_TAG_PREFIX = "med-v";
  * The upstream release `med` was last merged from (FORK.md, "Branches and remotes"). Change it in
  * the commit that records an upstream merge. The About page shows it beside T3 Med's own version.
  */
-export const MED_UPSTREAM_VERSION = "0.1.10";
+export const MED_UPSTREAM_VERSION = "0.1.16";
+/** The commit reviewed for this tag. Publishing checks both the official ref and Git ancestry. */
+export const MED_UPSTREAM_COMMIT = "64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff";
 
 /**
  * electron-builder's `publish` entry. It writes this into the packaged app's `app-update.yml`,

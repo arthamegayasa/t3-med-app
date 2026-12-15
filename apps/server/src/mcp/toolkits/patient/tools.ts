@@ -211,6 +211,7 @@ const PatientFileTool = Tool.make("patient_file", {
   success: Schema.Struct({
     noteId: Schema.String,
     patientId: Schema.NullOr(Schema.String),
+    reviewRef: Schema.NullOr(Schema.String),
     labs: Schema.Array(Lab),
     plans: Schema.Array(Plan),
   }),
@@ -229,7 +230,13 @@ const PatientRecordTool = Tool.make("patient_record", {
     patient: Schema.Struct(patient),
     labs: Schema.Array(Lab),
     plans: Schema.Array(Plan),
-    notes: Schema.Array(Schema.Struct({ ...note, files: Schema.Array(noteFile) })),
+    notes: Schema.Array(
+      Schema.Struct({
+        ...note,
+        files: Schema.Array(noteFile),
+        reviewRef: Schema.NullOr(Schema.String),
+      }),
+    ),
   }),
 })
   .annotate(Tool.Strict, true)
@@ -287,7 +294,8 @@ const PatientUpcomingTool = Tool.make("patient_upcoming", {
 const PatientVerifyTool = Tool.make("patient_verify", {
   ...writing,
   description:
-    "Call this only after the doctor says that what this thread filed is correct. It verifies the drafts on this thread's note for the patient the thread is linked to.",
+    "Call this for in-app approval after showing the doctor this thread's drafts and first 12 characters of reviewRef from patient_file or unfiltered patient_record. If stale, review afresh.",
+  parameters: Schema.Struct({ reviewRef: Schema.optional(Schema.String) }),
   success: Schema.Struct({
     labsVerified: Schema.Number,
     plansPlanned: Schema.Number,

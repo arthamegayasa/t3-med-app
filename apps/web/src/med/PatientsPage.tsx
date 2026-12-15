@@ -54,13 +54,21 @@ export function PatientsPage() {
                 <MedPage.List aria-label="Patients">
                   {shown.map((patient) => (
                     <MedPage.PatientRow key={patient.id} patientId={patient.id}>
-                      <MedPage.Primary className="flex-1">{patient.name}</MedPage.Primary>
-                      {patient.status === "archived" ? (
-                        <MedPage.Secondary className="shrink-0 text-xs">Archived</MedPage.Secondary>
-                      ) : null}
-                      <MedPage.Secondary className="w-28 shrink-0 text-xs tabular-nums">
-                        {patient.urn ?? "No URN"}
-                      </MedPage.Secondary>
+                      <span className="@container min-w-0 flex-1">
+                        <span className="flex flex-col gap-x-3 @sm:flex-row @sm:items-center">
+                          <MedPage.Primary className="whitespace-normal wrap-anywhere @sm:flex-1">
+                            {patient.name}
+                          </MedPage.Primary>
+                          {patient.status === "archived" ? (
+                            <MedPage.Secondary className="shrink-0 text-xs">
+                              Archived
+                            </MedPage.Secondary>
+                          ) : null}
+                          <MedPage.Secondary className="shrink-0 text-xs whitespace-normal tabular-nums wrap-anywhere @sm:w-28">
+                            {patient.urn ?? "No URN"}
+                          </MedPage.Secondary>
+                        </span>
+                      </span>
                       <MedPage.Aside className="ml-0 w-20 text-right">
                         {formatLastChat(patient.lastChatAt, today)}
                       </MedPage.Aside>

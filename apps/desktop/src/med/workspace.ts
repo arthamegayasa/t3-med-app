@@ -3,7 +3,7 @@
  * is the `workspace` setting in `t3med-desktop.json` in the state directory; `T3MED_WORKSPACE`
  * wins over it. A folder that does not exist is not opened: the server would create it.
  */
-// @effect-diagnostics nodeBuiltinImport:off - Read once per backend start, where upstream's seam provides no FileSystem.
+// oxlint-disable effecttsgo/node-builtin-import -- Read once per backend start, where upstream's seam provides no FileSystem.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

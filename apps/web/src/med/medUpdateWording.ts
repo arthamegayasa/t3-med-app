@@ -33,10 +33,25 @@ export const medUpdateWording = <Text extends string | undefined | null>(text: T
     ? text.replaceAll(UPSTREAM_NAME, APP_BASE_NAME)
     : text) as Text;
 
+/** The updater can retain a previous download while offering a newer version. */
+function hasPendingDownload(state: UpdateWordingState): boolean {
+  return (
+    state.status === "available" ||
+    state.status === "downloading" ||
+    (state.status === "error" && state.errorContext === "download")
+  );
+}
+
+export function medOfferedVersion(state: UpdateWordingState): string | null {
+  return hasPendingDownload(state)
+    ? state.availableVersion
+    : (state.downloadedVersion ?? state.availableVersion);
+}
+
 /** After upstream's two "Click to retry" sentences, which stay as they are. */
 export function medUpdateButtonTooltip(state: UpdateWordingState): string {
   const downloaded = state.downloadedVersion;
-  const offered = downloaded ?? state.availableVersion;
+  const offered = medOfferedVersion(state);
   if (state.status === "available") {
     return `Update${offered ? ` ${offered}` : ""} found. It downloads by itself.`;
   }
@@ -45,11 +60,11 @@ export function medUpdateButtonTooltip(state: UpdateWordingState): string {
       typeof state.downloadPercent === "number" ? ` (${Math.floor(state.downloadPercent)}%)` : "";
     return `Downloading update${offered ? ` ${offered}` : ""}${progress}`;
   }
+  if (state.errorContext === "install" && downloaded) {
+    return `Update ${downloaded} could not be installed. Click to try again.`;
+  }
   if (state.status === "downloaded") return restartToUpdateLabel(offered);
   if (state.status === "error") {
-    if (state.errorContext === "install" && downloaded) {
-      return `Update ${downloaded} could not be installed. Click to try again.`;
-    }
     if (downloaded) return restartToUpdateLabel(downloaded);
     return medUpdateWording(state.message) ?? "The update check failed.";
   }
@@ -64,7 +79,8 @@ export function medRestartQuestion(version: string | null): string {
 /** The Version row's description in Settings > About while an update is offered. */
 export function medUpdateRowText(state: UpdateWordingState | null, upstream: string): string {
   if (!T3MED || state === null) return upstream;
-  if (state.downloadedVersion) {
+  if (state.downloadedVersion && !hasPendingDownload(state)) {
+    if (state.errorContext === "install") return medUpdateButtonTooltip(state);
     return `Update ${state.downloadedVersion} is downloaded. Restart ${APP_BASE_NAME} to install it.`;
   }
   return state.availableVersion ? `Update ${state.availableVersion} is available.` : upstream;

@@ -46,7 +46,7 @@ const layerGrants = Layer.effect(
       // subject is known only once the link is spent, so a link offered there is used up.
       consume: Effect.fnUntraced(function* (credential, input) {
         const grant = yield* grants.consume(credential, input);
-        if (input?.mcpApproval !== undefined && grant.subject === MED_REMOTE_SUBJECT) {
+        if (input?.allowedSubject !== undefined && grant.subject === MED_REMOTE_SUBJECT) {
           return yield* new PairingGrantStore.UnknownBootstrapCredentialError({});
         }
         return grant;

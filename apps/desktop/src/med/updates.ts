@@ -60,16 +60,39 @@ export function medShouldDownload(
 export const medTakesMockFeed = (requested: boolean, packagedFeed: Option.Option<unknown>) =>
   requested && Option.isNone(packagedFeed);
 
-/** T3 Med has one track. A track saved by an older build or by hand would find no release. */
+/** Remote access in Med uses an opt-in HTTPS tunnel to the local backend, never a LAN bind. */
 export const medDesktopSettings = (
   settings: DesktopAppSettings.DesktopSettings,
 ): DesktopAppSettings.DesktopSettings =>
-  settings.updateChannel === "latest" ? settings : { ...settings, updateChannel: "latest" };
+  settings.updateChannel === "latest" &&
+  settings.customFrontend === null &&
+  settings.localEnvironmentEnabled &&
+  settings.serverExposureMode === "local-only" &&
+  !settings.tailscaleServeEnabled &&
+  !settings.wslBackendEnabled &&
+  !settings.wslOnly
+    ? settings
+    : {
+        ...settings,
+        updateChannel: "latest",
+        customFrontend: null,
+        localEnvironmentEnabled: true,
+        serverExposureMode: "local-only",
+        tailscaleServeEnabled: false,
+        wslBackendEnabled: false,
+        wslOnly: false,
+      };
 
 export const medUpdatePolicy = (
   policy: DesktopUpdatePolicy.UpdatePolicy,
-): DesktopUpdatePolicy.UpdatePolicy =>
-  policy.message === null ? policy : { ...policy, message: medUpdateWording(policy.message) };
+): DesktopUpdatePolicy.UpdatePolicy => ({
+  ...policy,
+  // A required enterprise mirror cannot be replaced by GitHub or trusted to ship Med.
+  mode: policy.feedUrl === undefined ? policy.mode : "off",
+  feedUrl: undefined,
+  allowNightly: false,
+  message: policy.message === null ? null : medUpdateWording(policy.message),
+});
 
 const { logInfo } = DesktopObservability.makeComponentLogger("desktop-updater");
 

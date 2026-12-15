@@ -46,36 +46,44 @@ export function MedPlanRow({
   const overdue = closed ? null : overdueLabel(plan.due, today);
   const cells = (
     <>
-      <span className="flex min-w-0 flex-1 flex-col">
-        <MedPage.Primary>{plan.title}</MedPage.Primary>
-        <MedPage.Secondary className="text-xs">
-          {patient === undefined ? null : <>{patient} · </>}
-          {PLAN_TYPE_LABEL[plan.type]}
-          {plan.status === "done" && plan.doneOn !== null
-            ? `, done ${formatDay(plan.doneOn, today)}`
-            : null}
-        </MedPage.Secondary>
+      <span className="@container min-w-0 flex-1">
+        <span className="flex flex-col gap-x-3 gap-y-1 @sm:flex-row @sm:items-center">
+          <span className="flex min-w-0 flex-1 flex-col">
+            <MedPage.Primary className="whitespace-normal wrap-anywhere">
+              {plan.title}
+            </MedPage.Primary>
+            <MedPage.Secondary className="whitespace-normal wrap-anywhere text-xs">
+              {patient === undefined ? null : <>{patient} · </>}
+              {PLAN_TYPE_LABEL[plan.type]}
+              {plan.status === "done" && plan.doneOn !== null
+                ? `, done ${formatDay(plan.doneOn, today)}`
+                : null}
+            </MedPage.Secondary>
+          </span>
+          <span className="flex shrink-0 flex-wrap items-center gap-2 empty:hidden">
+            {plan.status === "draft" ? (
+              <Badge variant="outline" size="sm">
+                Draft
+              </Badge>
+            ) : plan.status === "planned" ? (
+              showStatus ? (
+                <Badge variant="info" size="sm">
+                  Planned
+                </Badge>
+              ) : null
+            ) : (
+              <Badge variant={CLOSED_STATUS[plan.status].variant} size="sm">
+                {CLOSED_STATUS[plan.status].label}
+              </Badge>
+            )}
+            {overdue === null ? null : (
+              <Badge variant="warning" size="sm">
+                {overdue}
+              </Badge>
+            )}
+          </span>
+        </span>
       </span>
-      {plan.status === "draft" ? (
-        <Badge variant="outline" size="sm">
-          Draft
-        </Badge>
-      ) : plan.status === "planned" ? (
-        showStatus ? (
-          <Badge variant="info" size="sm">
-            Planned
-          </Badge>
-        ) : null
-      ) : (
-        <Badge variant={CLOSED_STATUS[plan.status].variant} size="sm">
-          {CLOSED_STATUS[plan.status].label}
-        </Badge>
-      )}
-      {overdue === null ? null : (
-        <Badge variant="warning" size="sm">
-          {overdue}
-        </Badge>
-      )}
       {showDue ? (
         <MedPage.Aside className="ml-0 w-20 text-right">{formatDay(plan.due, today)}</MedPage.Aside>
       ) : null}

@@ -2,6 +2,7 @@
  * T3 Med: what the patient surfaces decide before they draw, kept free of React. Nothing here
  * converts a unit or computes a change: those numbers are the store's and are only laid out.
  */
+import { writtenNumberReadings } from "@t3tools/contracts/med";
 import type { MedLab, MedNote, MedPatientRecord, MedPlan } from "@t3tools/contracts/med";
 import type { ComponentType } from "react";
 
@@ -236,9 +237,11 @@ export function changeLabel(lab: MedLab): string {
   return lab.notCompared === null ? "Not compared" : NOT_COMPARED[lab.notCompared];
 }
 
-/** The result as it was written, with its unit when it has one. */
-export function valueLabel(lab: MedLab): string {
-  return lab.unit === "" ? lab.valueText : `${lab.valueText} ${lab.unit}`;
+/** Keep the sheet's spelling and distinguish both readings of an ambiguous separator. */
+export function valueLabel(lab: Pick<MedLab, "unit" | "valueText" | "value">): string {
+  const written = lab.unit === "" ? lab.valueText : `${lab.valueText} ${lab.unit}`;
+  if (writtenNumberReadings(lab.valueText).length < 2) return written;
+  return lab.value === null ? `${written} (text only)` : `${written} (stored number ${lab.value})`;
 }
 
 const isOpen = (plan: MedPlan) => plan.status === "draft" || plan.status === "planned";
@@ -325,6 +328,7 @@ export interface SurfaceAction {
   readonly shortcut: string;
   readonly available: boolean;
   readonly disabledReason: string;
+  readonly onPreload?: () => void;
   readonly onClick: () => void;
 }
 
@@ -332,6 +336,7 @@ export interface SurfaceAction {
 // key each takes here. Summary takes S, so the side chat moves to C.
 const KEPT_UPSTREAM_SURFACES: Readonly<Record<string, string | null>> = {
   "side-chat": "C",
+  subagents: "A",
 };
 
 /**

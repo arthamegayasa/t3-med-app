@@ -1,5 +1,5 @@
 // T3 Med: the upstream release the About page and the release notes name is the one `med` holds.
-// @effect-diagnostics nodeBuiltinImport:off - Asks git which upstream tags this checkout holds.
+// oxlint-disable effecttsgo/node-builtin-import -- Asks git which upstream tags this checkout holds.
 import * as NodeChildProcess from "node:child_process";
 
 import { MED_UPSTREAM_VERSION } from "@t3tools/shared/medRelease";

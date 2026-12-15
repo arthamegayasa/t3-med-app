@@ -1,21 +1,21 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import type { DesktopUpdateState } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Electron from "electron";
-import { vi } from "vite-plus/test";
-
-vi.mock("electron", () => ({
-  webContents: { getAllWebContents: vi.fn(() => []) },
-}));
 
 import * as DesktopConfig from "../app/DesktopConfig.ts";
+import * as DesktopCustomFrontend from "../app/DesktopCustomFrontend.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronMenu from "../electron/ElectronMenu.ts";
+import * as ElectronShell from "../electron/ElectronShell.ts";
+import * as ElectronWindow from "../electron/ElectronWindow.ts";
+import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
 import { createInitialDesktopUpdateState } from "../updates/updateMachine.ts";
 import * as DesktopApplicationMenu from "../window/DesktopApplicationMenu.ts";
@@ -44,9 +44,17 @@ const menuTemplateWith = Effect.fn(function* (standIns: MenuStandIns) {
   }).pipe(
     Effect.provide(
       DesktopApplicationMenu.layer.pipe(
+        Layer.provideMerge(DesktopCustomFrontend.layer),
+        Layer.provideMerge(DesktopAppSettings.layerTest()),
+        Layer.provideMerge(ElectronShell.layer),
+        Layer.provideMerge(
+          ElectronWindow.layer.pipe(Layer.provide(Layer.succeed(HostProcess.Platform, "win32"))),
+        ),
+        Layer.provideMerge(NodeServices.layer),
         Layer.provideMerge(
           Layer.succeed(ElectronMenu.ElectronMenu, {
             setApplicationMenu: (items) => Deferred.succeed(template, items).pipe(Effect.asVoid),
+            pasteAndMatchStyle: Effect.die("unexpected paste"),
             popupTemplate: () => Effect.void,
             showContextMenu: () => Effect.succeedNone,
           } satisfies ElectronMenu.ElectronMenu["Service"]),
@@ -55,6 +63,7 @@ const menuTemplateWith = Effect.fn(function* (standIns: MenuStandIns) {
           Layer.succeed(DesktopWindow.DesktopWindow, {
             ...unused<DesktopWindow.DesktopWindow["Service"]>("DesktopWindow"),
             activate: Effect.void,
+            runMainContentsCommand: () => Effect.void,
           }),
         ),
         Layer.provideMerge(
@@ -163,7 +172,7 @@ it.effect("gives a doctor's View menu one plain Reload and no developer entry", 
     // The entries are upstream's and only hidden: one it renames would come back unseen.
     const all = (template.find((item) => item.label === "View")?.submenu ??
       []) as ReadonlyArray<Electron.MenuItemConstructorOptions>;
-    for (const label of ["Force Reload", "Toggle Developer Tools"]) {
+    for (const label of ["Force Reload", "Toggle Developer Tools", "Use Custom Frontend…"]) {
       assert.isTrue(
         all.some((item) => item.label === label && item.visible === false),
         label,

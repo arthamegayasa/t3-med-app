@@ -1,6 +1,6 @@
 // T3 Med: an update downloads by itself and installs when the app is closed; the feed and the
 // track are the fork's whatever a variable, a policy or an old settings file says.
-// @effect-diagnostics nodeBuiltinImport:off - Reads two upstream source files as text.
+// oxlint-disable effecttsgo/node-builtin-import -- Reads two upstream source files as text.
 import * as NodeFS from "node:fs";
 
 import { assert, describe, it } from "@effect/vitest";
@@ -166,11 +166,53 @@ describe("where an update comes from", () => {
     );
   });
 
+  it("ignores a saved development frontend without rewriting the user's settings", () => {
+    const frontend = { server: "http://192.168.1.20:5173", publicKey: "test-key" };
+    const saved = { ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS, customFrontend: frontend };
+    assert.isNull(medDesktopSettings(saved).customFrontend);
+    assert.strictEqual(saved.customFrontend, frontend);
+  });
+
+  it.effect("refuses a nightly track change even if the administrator permits it", () => {
+    const harness = makeHarness({
+      appVersion: "2026.11.1",
+      platform: "win32",
+      policy: medUpdatePolicy(DesktopUpdatePolicy.unmanagedUpdatePolicy),
+    });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const { updates } = yield* configured(harness);
+        const failure = yield* Effect.flip(updates.setChannel("nightly"));
+        assert.equal(failure._tag, "DesktopUpdateChannelManagedError");
+        assert.equal((yield* updates.getState).channel, "latest");
+        assert.equal(harness.checkCount(), 0);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect("stops updates if an administrator requires another feed", () => {
+    const harness = makeHarness({
+      appVersion: "2026.11.1",
+      platform: "win32",
+      policy: medUpdatePolicy({
+        ...DesktopUpdatePolicy.unmanagedUpdatePolicy,
+        feedUrl: "https://updates.example.com/desktop",
+        message: "Example Clinic manages T3 Code updates.",
+      }),
+    });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const { updates, installsOnQuit } = yield* configured(harness);
+        assert.deepEqual(harness.feedUrls(), []);
+        assert.isFalse((yield* updates.check("menu")).checked);
+        assert.isFalse((yield* updates.getState).enabled);
+        assert.equal(harness.checkCount(), 0);
+        assert.deepEqual(installsOnQuit, []);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
   it("says T3 Med in a managed policy's messages", () => {
-    assert.strictEqual(
-      medUpdatePolicy(DesktopUpdatePolicy.unmanagedUpdatePolicy),
-      DesktopUpdatePolicy.unmanagedUpdatePolicy,
-    );
     assert.equal(
       medUpdatePolicy({
         ...DesktopUpdatePolicy.unmanagedUpdatePolicy,

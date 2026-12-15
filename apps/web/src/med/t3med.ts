@@ -5,5 +5,8 @@
  */
 export const T3MED: boolean = true;
 
-/** The word after the T3 mark in the sidebar. */
-export const BRAND_WORD = T3MED ? "Med" : "Code";
+/** Med uses its own mark, with the full name in ordinary text. */
+export const BRAND_WORD = T3MED ? "T3 Med" : "Code";
+export const MED_HOME_LABEL = "T3 Med home";
+export const MED_UNOFFICIAL = "Unofficial fork of T3 Code";
+export const MED_CONNECTION_PENDING = "T3 Med could not confirm this workspace.";

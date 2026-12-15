@@ -48,8 +48,18 @@ describe("the patient tools in a thread that asks before it acts", () => {
 
     it("answers its approval for a patient tool itself, reading or writing", () => {
       for (const tool of PATIENT_TOOL_NAMES) {
-        assert.isTrue(isPatientToolApproval(approval("t3-code", toolCall(tool))), tool);
+        assert.isTrue(
+          isPatientToolApproval(approval("t3-code", toolCall(tool)), "approval-required", false),
+          tool,
+        );
       }
+    });
+
+    it("never answers the app's own confirmation, even with matching tool metadata", () => {
+      const payload = approval("t3-code", toolCall("patient_verify"));
+      assert.isFalse(isPatientToolApproval(payload, "approval-required", true));
+      assert.isFalse(isPatientToolApproval(payload, "full-access", true));
+      assert.isFalse(isPatientToolApproval(payload, "read-only", false));
     });
 
     it("still asks for any other tool, any other server and any other kind of request", () => {
@@ -71,7 +81,7 @@ describe("the patient tools in a thread that asks before it acts", () => {
         ["t3-code", "patient_file"],
       ] as const) {
         assert.isFalse(
-          isPatientToolApproval(approval(serverName, meta)),
+          isPatientToolApproval(approval(serverName, meta), "approval-required", false),
           `${serverName} ${JSON.stringify(meta)}`,
         );
       }

@@ -29,7 +29,7 @@ jobs:
   build:
     name: Build the Windows installer
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: read
     outputs:
@@ -72,6 +72,28 @@ jobs:
             --event "$GITHUB_EVENT_NAME" \
             --ref "$GITHUB_REF" \
             --sha "$GITHUB_SHA"
+
+      - name: Confirm the stable T3 Code source and Med release history
+        shell: bash
+        run: |
+          node scripts/med/check-stable.ts --verify
+          (cd scripts && vp test run --config ../vite.config.ts --dir . med/)
+
+      - name: Test patient data, model switching and the Med update feed
+        shell: bash
+        env:
+          T3CODE_DEV_SEED: "0"
+        run: |
+          node apps/web/node_modules/playwright/cli.js install --only-shell chromium
+          (cd packages/contracts && vp test run src/med.test.ts src/modelSelection.test.ts)
+          (cd apps/server && vp test run --maxWorkers 2 src/med/ src/mcp/toolkits/patient/ src/provider/AgentContextBudget.test.ts)
+          (cd packages/provider-acp && vp test run --config ../../vite.config.ts --dir . src/server/med/)
+          (cd packages/provider-cursor && vp test run --config ../../vite.config.ts --dir . src/server/med/)
+          (cd apps/desktop && vp test run --maxWorkers 2 src/med/)
+          (cd apps/web && vp test run --project unit --maxWorkers 2 src/med/ src/providerModels.test.ts src/modelSelection.test.ts)
+          (cd apps/web && vp test run --project browser --maxWorkers 2 src/med/ \
+            src/components/chat/ComposerModelEffort.browser.test.tsx \
+            src/components/ChatView.bootstrapThreadModel.browser.test.tsx src/components/ChatView.handoffCompaction.browser.test.tsx)
 
       # A pushed tag names its version; a manual run takes its input, or the next version. A
       # version that is not above every release, and every tag left by a build that failed, is

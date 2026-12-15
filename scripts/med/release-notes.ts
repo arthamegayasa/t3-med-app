@@ -4,14 +4,13 @@
  * update's "What's changed" (`apps/desktop/src/updates/releaseNotes.ts`), so what a doctor would
  * notice comes first and the checksum, which only the release page needs, last.
  */
-// @effect-diagnostics nodeBuiltinImport:off - A command-line entry point with no Effect runtime.
+// oxlint-disable effecttsgo/node-builtin-import -- A command-line entry point with no Effect runtime.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeProcess from "node:process";
 import * as NodeURL from "node:url";
 
 import {
-  type ReleaseCommit,
-  UPSTREAM_MERGE,
+  medHistory,
   groupReleaseCommits,
   previousMedTag,
   renderReleaseNotes,
@@ -30,40 +29,13 @@ const git = (...args: ReadonlyArray<string>): ReadonlyArray<string> =>
     .split("\n")
     .filter((line) => line.length > 0);
 
-/**
- * The fork's commits in `range`, oldest first: the first-parent line, with a merged fork branch
- * replaced by its own commits. An upstream merge stays one commit, never the commits it brings.
- */
-function forkCommits(range: string): ReadonlyArray<ReleaseCommit> {
-  const commits: Array<ReleaseCommit> = [];
-  for (const line of git("log", "--first-parent", "--reverse", "--format=%P%x09%s", range)) {
-    const [parents = "", subject = ""] = line.split("\t");
-    const [first, second] = parents.split(" ");
-    if (first === undefined || second === undefined) {
-      commits.push({ subject, merge: false });
-    } else if (UPSTREAM_MERGE.test(subject)) {
-      commits.push({ subject, merge: true });
-    } else {
-      for (const merged of git(
-        "log",
-        "--first-parent",
-        "--no-merges",
-        "--reverse",
-        "--format=%s",
-        `${first}..${second}`,
-      )) {
-        commits.push({ subject: merged, merge: false });
-      }
-    }
-  }
-  return commits;
-}
-
 function main(): void {
   const version = argument("version");
   const head = argument("head") || "HEAD";
   const previousTag = previousMedTag(git("tag", "--list", "med-v*"), version);
-  const commits = forkCommits(previousTag === null ? head : `${previousTag}..${head}`);
+  const commits = medHistory(previousTag === null ? head : `${previousTag}..${head}`, (range) =>
+    git("log", "--first-parent", "--reverse", "--format=%P%x09%s", range),
+  );
   NodeProcess.stdout.write(
     renderReleaseNotes({
       version,

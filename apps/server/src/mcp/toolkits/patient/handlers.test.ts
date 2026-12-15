@@ -2,9 +2,12 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as Cause from "effect/Cause";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -36,6 +39,7 @@ const layerPatientTools = Layer.unwrap(
             Layer.provide(MedDatabase.layerFromPath(path.join(directory, "t3med.sqlite"))),
           ),
           liveThreadsLayer,
+          McpProviderSessions.layer,
         ),
       ),
     );
@@ -76,6 +80,18 @@ const client = McpSchema.McpServerClient.of({
   getClient: Effect.die("unused"),
 });
 
+const approvalClient = (elicit: McpSchema.McpReverseClient["elicit"]) =>
+  McpSchema.McpServerClient.of({
+    ...client,
+    clientCapabilities: { elicitation: {} },
+    initializePayload: { ...client.initializePayload, capabilities: { elicitation: {} } },
+    getClient: Effect.succeed({
+      listRoots: () => Effect.die("unused"),
+      createMessage: () => Effect.die("unused"),
+      elicit,
+    }),
+  });
+
 interface Refusal {
   readonly code?: string;
   readonly message?: string;
@@ -86,6 +102,7 @@ const callWith = (
   name: string,
   params: Record<string, unknown>,
   caller: McpInvocationContext.McpInvocationScope,
+  session = client,
 ) =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
@@ -93,7 +110,7 @@ const callWith = (
       .callTool({ name, arguments: params })
       .pipe(
         Effect.provideService(McpInvocationContext.McpInvocationContext, caller),
-        Effect.provideService(McpSchema.McpServerClient, client),
+        Effect.provideService(McpSchema.McpServerClient, session),
       );
     const text = result.content.map((part) => (part.type === "text" ? part.text : "")).join("");
     return { isError: result.isError === true, text };
@@ -103,10 +120,28 @@ const call = <Name extends keyof Tools & string>(
   name: Name,
   params: Tool.Parameters<Tools[Name]>,
   caller = from("thread-1"),
+  session = client,
 ) =>
-  callWith(name, params, caller).pipe(
+  callWith(name, params, caller, session).pipe(
     Effect.map(({ text }) => JSON.parse(text) as Tool.SuccessEncoded<Tools[Name]> & Refusal),
   );
+
+const approvingDoctor = Effect.gen(function* () {
+  const sessions = yield* McpProviderSessions.McpProviderSessions;
+  yield* sessions.showsApprovalRequests(ProviderInstanceId.make("codex"));
+  const questions: string[] = [];
+  const session = approvalClient(({ message }) => {
+    questions.push(message);
+    return sessions
+      .answerApprovalRequests(ThreadId.make("thread-1"), message, true)
+      .pipe(Effect.as({ action: "accept" as const }));
+  });
+  return {
+    questions,
+    verify: (reviewRef?: string | null) =>
+      call("patient_verify", reviewRef ? { reviewRef } : {}, from("thread-1"), session),
+  };
+});
 
 /** What the protocol answers a call whose arguments do not fit the tool, before any handler runs. */
 const invalidParams = (
@@ -176,6 +211,26 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("patient tools", 
         linked: summary,
       });
 
+      const conflict = { urn: "00-77-88-99", name: "I Wayan Sudarma" };
+      const refused = yield* call("patient_find", conflict);
+      expect(refused.code).toBe("invalid_request");
+      expect(refused.message).toContain("Inbox");
+      expect(refused.message).not.toContain(conflict.name);
+      expect(refused.message).not.toContain(conflict.urn);
+      expect(yield* linkedPatient("thread-1")).toBe(wayan.patientId);
+      expect(
+        yield* call("patient_file", {
+          patientId: "inbox",
+          title: "Unknown patient",
+          needsYou: "The name and URN disagree.",
+        }),
+      ).toMatchObject({ patientId: null });
+      expect(yield* linkedPatient("thread-1")).toBe(wayan.patientId);
+      expect((yield* call("patient_find", conflict, from("thread-7"))).code).toBe(
+        "invalid_request",
+      );
+      expect(yield* linkedPatient("thread-7")).toBeNull();
+
       expect(yield* call("patient_find", { urn: "00-77-88-99" })).toMatchObject({
         match: { patientId: made.patientId },
         relinkedFrom: { patientId: wayan.patientId, name: "I Wayan Sudarma" },
@@ -191,6 +246,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("patient tools", 
       expect(yield* call("patient_find", { urn: " ", name: "" })).toEqual(linkedToMade);
       expect(yield* call("patient_find", {}, from("thread-7"))).toEqual(unlinked);
       expect(yield* linkedPatient("thread-1")).toBe(made.patientId);
+      yield* call("patient_update", { patientId: made.patientId, addSpelling: "Made A." });
+      expect(
+        yield* call("patient_find", { urn: "00778899", name: " made   A. " }, from("thread-7")),
+      ).toMatchObject({
+        linked: { patientId: made.patientId },
+      });
     }).pipe(Effect.provide(layerPatientTools)),
   );
 
@@ -272,8 +333,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("patient tools", 
       });
       expect(yield* linkedPatient("thread-1")).toBeNull();
 
+      const edit = () =>
+        call("patient_update", { patientId: made.patientId, diagnoses: "Unexpected" });
+      expect(yield* edit()).toMatchObject({ code: "invalid_request" });
       // Linked to Wayan by URN, the thread files to Wayan, and filing to Made is refused.
       yield* call("patient_find", { urn: "00-12-34-56" });
+      expect(yield* edit()).toMatchObject({ code: "invalid_request" });
       expect(yield* file(wayan.patientId)).toMatchObject({ patientId: wayan.patientId });
       expect(yield* file(made.patientId)).toMatchObject({
         code: "invalid_request",
@@ -281,6 +346,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("patient tools", 
       });
       expect(yield* linkedPatient("thread-1")).toBe(wayan.patientId);
       expect(yield* call("patient_record", { patientId: made.patientId })).toMatchObject({
+        patient: { diagnoses: "" },
         labs: [],
         notes: [],
       });
@@ -439,6 +505,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("patient tools", 
       });
       expect(inbox).toMatchObject({
         patientId: null,
+        reviewRef: null,
         labs: [{ isBaseline: false, changeFromBaseline: null, notCompared: "in_inbox" }],
       });
       expect(yield* call("patient_review", {})).toMatchObject({
@@ -473,6 +540,103 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("patient tools", 
       ]);
       expect(yield* linkedPatient("thread-1")).toBe(patientId);
       expect((yield* call("patient_review", {})).inbox).toMatchObject([{ noteId: other.noteId }]);
+    }).pipe(Effect.provide(layerPatientTools)),
+  );
+
+  it.effect(
+    "patient_verify leaves drafts for Needs you without in-app approval, even in Full access",
+    () =>
+      Effect.gen(function* () {
+        const { patientId } = yield* call("patient_create", { name: "Wayan", urn: "02-17" });
+        const { reviewRef } = yield* call("patient_file", {
+          patientId,
+          title: "Visit",
+          labs: [ldl],
+        });
+        const refused = {
+          code: "invalid_request",
+          message: expect.stringContaining("Needs you"),
+        };
+        const questions: string[] = [];
+        const forged = approvalClient(({ message }) => {
+          questions.push(message);
+          return Effect.succeed({ action: "accept" });
+        });
+        const verify = (session: McpSchema.McpServerClient["Service"]) =>
+          call("patient_verify", { reviewRef: reviewRef! }, from("thread-1"), session);
+        expect(yield* verify(forged)).toMatchObject(refused);
+        expect(questions).toEqual([]);
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        yield* sessions.showsApprovalRequests(ProviderInstanceId.make("codex"));
+        expect(yield* verify(client)).toMatchObject(refused);
+        expect(yield* verify(forged)).toMatchObject(refused);
+        expect(questions).toHaveLength(1);
+        const declined = approvalClient(({ message }) =>
+          sessions
+            .answerApprovalRequests(ThreadId.make("thread-1"), message, false)
+            .pipe(Effect.as({ action: "decline" as const })),
+        );
+        expect(yield* verify(declined)).toMatchObject(refused);
+        expect(yield* call("patient_record", { patientId })).toMatchObject({
+          patient: { status: "new" },
+          labs: [{ status: "draft" }],
+        });
+      }).pipe(Effect.provide(layerPatientTools)),
+  );
+
+  it.effect("patient_verify rechecks the exact drafts after the doctor answers in the app", () =>
+    Effect.gen(function* () {
+      const { patientId } = yield* call("patient_create", { name: "Wayan", urn: "02-17" });
+      const { reviewRef, labs } = yield* call("patient_file", {
+        patientId,
+        title: "Visit",
+        labs: [ldl],
+      });
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      yield* sessions.showsApprovalRequests(ProviderInstanceId.make("codex"));
+      const threadId = ThreadId.make("thread-1");
+      const asked = yield* Deferred.make<string>();
+      const answer = yield* Deferred.make<void>();
+      const session = approvalClient(({ message }) =>
+        Deferred.succeed(asked, message).pipe(
+          Effect.andThen(Deferred.await(answer)),
+          Effect.as({ action: "accept" as const }),
+        ),
+      );
+      const pending = yield* call(
+        "patient_verify",
+        { reviewRef: reviewRef! },
+        from(threadId),
+        session,
+      ).pipe(Effect.forkChild);
+      const question = yield* Deferred.await(asked);
+      expect((yield* sessions.findApprovalRequest(threadId, question))?.state).toContain(reviewRef);
+      expect(yield* call("patient_record", { patientId })).toMatchObject({
+        patient: { status: "new" },
+        labs: [{ status: "draft" }],
+      });
+      // The doctor accepts the first question while a second call claims the same approval.
+      const duplicate = approvalClient(() =>
+        sessions
+          .answerApprovalRequests(threadId, question, true)
+          .pipe(Effect.as({ action: "accept" as const })),
+      );
+      expect(
+        (yield* call("patient_verify", { reviewRef: reviewRef! }, from(threadId), duplicate))
+          .message,
+      ).toContain("Needs you");
+      yield* call("patient_correct_lab", { labId: labs[0]!.labId, value: 109 });
+      yield* Deferred.succeed(answer, undefined);
+      expect((yield* Fiber.join(pending)).message).toContain("patient_record");
+      expect(yield* sessions.findApprovalRequest(threadId, question)).toBeUndefined();
+      const changed = yield* call("patient_record", { patientId });
+      expect(changed).toMatchObject({
+        patient: { status: "new" },
+        labs: [{ status: "draft", value: 109 }],
+      });
+      const { verify, questions } = yield* approvingDoctor;
+      expect((yield* verify(changed.notes[0]!.reviewRef)).labsVerified).toBe(1);
+      expect(questions[0]).not.toEqual(question);
     }).pipe(Effect.provide(layerPatientTools)),
   );
 
@@ -515,11 +679,27 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("patient tools", 
         message:
           "This thread is not linked to a patient; find the patient by URN, or move this thread's Inbox note to a patient, before verifying.",
       });
-      expect(yield* call("patient_verify", {})).toEqual({
+      const { questions, verify } = yield* approvingDoctor;
+      const missing = yield* verify();
+      expect(missing.code).toBe("invalid_request");
+      expect(missing.message).toContain("patient_record");
+      expect(missing.message).toContain("doctor");
+      expect(filed.reviewRef).toBeTruthy();
+      expect((yield* verify(other.reviewRef)).code).toBe("invalid_request");
+      expect((yield* verify("invalid review")).code).toBe("invalid_request");
+      expect(questions).toEqual([]);
+      expect(yield* verify(filed.reviewRef)).toEqual({
         labsVerified: 1,
         plansPlanned: 1,
         patientActivated: true,
       });
+      expect(questions).toHaveLength(1);
+      expect(questions[0]).toContain(filed.reviewRef!.slice(0, 12));
+      expect(questions[0]).toContain("Needs you");
+      expect(questions[0]).not.toContain(filed.reviewRef);
+      expect(questions[0]).not.toMatch(/Wayan|00-12-34-56|Clinic visit|2026-11-25/);
+      expect(questions[0]).not.toContain(wayan.patientId);
+      expect(questions[0]).not.toContain(filed.noteId);
       expect(yield* call("patient_record", { patientId: wayan.patientId })).toMatchObject({
         patient: { status: "active" },
         labs: [{ testName: "LDL", status: "verified", noteId: filed.noteId }],
@@ -539,6 +719,72 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("patient tools", 
         madeIsDraft,
       );
     }).pipe(Effect.provide(layerPatientTools)),
+  );
+
+  it.effect(
+    "requires the doctor to review the current thread's complete draft set again after changes",
+    () =>
+      Effect.gen(function* () {
+        const first = yield* call("patient_create", { name: "Wayan", urn: "02-17" });
+        const patientId = first.patientId;
+        const initial = yield* call("patient_file", { patientId, title: "Visit", labs: [ldl] });
+        const later = yield* call("patient_file", {
+          patientId,
+          plans: [{ title: "Visit", due: "2026-12-01", type: "follow_up" }],
+        });
+        const { verify, questions } = yield* approvingDoctor;
+        const record = () => call("patient_record", { patientId });
+        // Neither reply showed both rows. Reading a newer record cannot refresh an old approval.
+        const both = yield* record();
+        expect((yield* verify(initial.reviewRef)).code).toBe("invalid_request");
+        expect((yield* verify(later.reviewRef)).code).toBe("invalid_request");
+        const filtered = yield* call("patient_record", { patientId, test: "HDL" });
+        expect(filtered.notes[0]!.reviewRef).toBeNull();
+        const anotherThread = yield* call("patient_record", { patientId }, from("thread-2"));
+        expect(anotherThread.notes[0]!.reviewRef).toBeNull();
+        expect(both.notes[0]!.reviewRef).toBeTruthy();
+        expect(both.notes[0]!.reviewRef).not.toContain(patientId);
+        expect(both.notes[0]!.reviewRef).not.toContain(initial.noteId);
+        yield* call("patient_correct_lab", { labId: initial.labs[0]!.labId, value: 109 });
+        const afterLab = yield* record();
+        const stale = yield* verify(both.notes[0]!.reviewRef);
+        expect(stale.code).toBe("invalid_request");
+        expect(stale.message).toContain("patient_record");
+        yield* call("patient_update_plan", { planId: later.plans[0]!.planId, due: "2026-12-02" });
+        expect((yield* verify(afterLab.notes[0]!.reviewRef)).code).toBe("invalid_request");
+        const current = yield* record();
+        expect(current).toMatchObject({
+          patient: { status: "new" },
+          labs: [{ status: "draft", value: 109 }],
+          plans: [{ status: "draft", due: "2026-12-02" }],
+        });
+
+        // The same thread now has a different patient and a note of its own for them.
+        const second = yield* call("patient_create", { name: "Made", urn: "03-18" });
+        const other = yield* call("patient_file", {
+          patientId: second.patientId,
+          title: "Visit",
+          labs: [ldl],
+        });
+        expect((yield* verify(current.notes[0]!.reviewRef)).code).toBe("invalid_request");
+        expect(yield* call("patient_record", { patientId: second.patientId })).toMatchObject({
+          patient: { status: "new" },
+          labs: [{ status: "draft" }],
+        });
+        yield* call("patient_find", { urn: "02-17" });
+        expect((yield* verify(other.reviewRef)).code).toBe("invalid_request");
+        expect((yield* verify(current.notes[0]!.reviewRef)).code).toBe("invalid_request");
+        expect(questions).toEqual([]);
+        const refreshed = yield* record();
+        expect(yield* verify(refreshed.notes[0]!.reviewRef)).toEqual({
+          labsVerified: 1,
+          plansPlanned: 1,
+          patientActivated: true,
+        });
+        expect((yield* verify(refreshed.notes[0]!.reviewRef)).code).toBe("invalid_request");
+        expect(questions).toHaveLength(1);
+        expect((yield* record()).notes[0]!.reviewRef).toBeNull();
+      }).pipe(Effect.provide(layerPatientTools)),
   );
 
   it.effect("corrects, removes and closes only what the thread's patient or own notes hold", () =>
@@ -564,7 +810,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("patient tools", 
         { patientId: made.patientId, title: "Another chat", labs: [ldl], plans: [visit] },
         from("thread-2"),
       );
-      yield* call("patient_verify", {});
+      const { verify } = yield* approvingDoctor;
+      yield* verify(filed.reviewRef);
       const [first, typo] = filed.labs;
       const plan = filed.plans[0];
       if (first === undefined || typo === undefined || plan === undefined) {
@@ -619,6 +866,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("patient tools", 
         ),
       );
       expect(yield* waits).toEqual([""]);
+      expect((yield* call("patient_record", { patientId: wayan.patientId })).notes).toContainEqual(
+        expect.objectContaining({ noteId: filed.noteId, needsYou: "" }),
+      );
 
       expect(yield* call("patient_remove", { row: "lab", id: first.labId })).toEqual({
         removed: true,
@@ -690,7 +940,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("patient tools", 
     Effect.gen(function* () {
       const { patientId } = yield* call("patient_create", { name: "Wayan", urn: "00-12-34-56" });
       const filed = yield* call("patient_file", { patientId, title: "Lipids", labs: [ldl] });
-      yield* call("patient_verify", {});
+      const { verify } = yield* approvingDoctor;
+      yield* verify(filed.reviewRef);
       yield* call("patient_find", { urn: "00-12-34-56" }, from("thread-2"));
 
       expect(yield* invalidParams("patient_return_note", { noteId: filed.noteId })).toContain(
@@ -726,7 +977,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("patient tools", 
         { name: "Made", urn: "00-77-88-99" },
         from("thread-2"),
       );
-      yield* call("patient_file", {
+      const filed = yield* call("patient_file", {
         patientId: wayan.patientId,
         title: "Visit",
         plans: [
@@ -734,7 +985,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("patient tools", 
           { title: "MRI brain", due: "2026-11-20", type: "imaging" },
         ],
       });
-      yield* call("patient_verify", {});
+      const { verify } = yield* approvingDoctor;
+      yield* verify(filed.reviewRef);
       yield* call(
         "patient_file",
         {
@@ -878,16 +1130,26 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("patient tools", 
       // The request span stands in for the HTTP server's, which is the current span of a real call.
       const result = yield* Effect.gen(function* () {
         const created = yield* call("patient_create", { name: secret, urn: "00-55-66-77" });
+        yield* call("patient_find", { urn: "00-55-66-77", name: `Other ${secret}` });
+        yield* call("patient_file", {
+          patientId: created.patientId,
+          title: "Labs",
+          labs: [{ ...ldl, valueText: `100 (${secret})` }],
+        });
         const filed = yield* call("patient_file", {
           patientId: created.patientId,
           title: `Visit of ${secret}`,
           summary: `${secret} reports headaches.`,
-          labs: [{ ...ldl, valueText: `100 (${secret})` }],
+          labs: [{ ...ldl, valueText: "100", lab: secret }],
           plans: [{ title: "Clinic visit", due: "2026-11-25", type: "follow_up" }],
         });
         // The ways back carry what the doctor said too, and a refusal of one names no value.
         const labId = filed.labs[0]?.labId ?? "";
         const planId = filed.plans[0]?.planId ?? "";
+        const { verify } = yield* approvingDoctor;
+        yield* verify(secret);
+        const record = yield* call("patient_record", { patientId: created.patientId });
+        yield* verify(record.notes[0]!.reviewRef);
         yield* call("patient_correct_lab", { labId, value: 101, valueText: `101 (${secret})` });
         yield* call("patient_correct_lab", { labId, testAsWritten: ` (${secret}) ` });
         yield* call("patient_update_plan", { planId, title: `Visit of ${secret}` });
@@ -916,6 +1178,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("patient tools", 
       const names = recorded.map((span) => span.name);
       expect(names).toContain("mcp.tool.patient_file");
       expect(names).toContain("PatientStore.fileFromThread");
+      expect(names).toContain("PatientStore.checkThreadReview");
+      expect(names).toContain("McpClientInput.askApproval");
+      expect(names).toContain("PatientStore.verifyThreadNote");
       expect(names).toContain("PatientStore.correctLab");
       expect(names).toContain("PatientStore.updatePlan");
       expect(names.filter((name) => /^PatientStore\.set(Lab|Plan)Removed$/.test(name))).not.toEqual(

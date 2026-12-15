@@ -1,9 +1,10 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The CLI under test needs a real, empty T3 home on disk.
+// oxlint-disable effecttsgo/node-builtin-import -- The CLI under test needs a real, empty T3 home on disk.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as NetService from "@t3tools/shared/Net";
@@ -33,6 +34,7 @@ it.live("t3 update refuses, and says how T3 Med is updated", () =>
       Effect.provide(
         Layer.mergeAll(
           NodeServices.layer,
+          FetchHttpClient.layer,
           NodeCrypto.layer,
           NetService.layer,
           ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),

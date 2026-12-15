@@ -144,7 +144,10 @@ it.layer(NodeServices.layer)("MedDatabase", (it) => {
         );
 
         // The ways back work on rows filed before there were any.
+        assert.isNotEmpty(before.labs[0]!.reviewVersion);
+        assert.isNotEmpty(before.plans[0]!.reviewVersion);
         const corrected = yield* store.correctLab({ labId: "l1", value: 78, valueText: "78" });
+        assert.notStrictEqual(corrected.reviewVersion, before.labs[0]!.reviewVersion);
         assert.deepStrictEqual(
           [corrected.valueText, corrected.status, corrected.revisions.map((was) => was.valueText)],
           ["78", "draft", ["7.8"]],
@@ -155,6 +158,7 @@ it.layer(NodeServices.layer)("MedDatabase", (it) => {
           doneOn: "2026-11-20",
         });
         assert.deepStrictEqual([done.status, done.doneOn], ["done", "2026-11-20"]);
+        assert.notStrictEqual(done.reviewVersion, before.plans[0]!.reviewVersion);
         yield* store.setPlanRemoved({ planId: "pl1", removed: true });
         assert.lengthOf(yield* store.listPlans({ patientId: "p1" }), 0);
       }).pipe(

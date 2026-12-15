@@ -18,6 +18,7 @@ import Migration0001 from "./Migrations/001_PatientStore.ts";
 import Migration0002 from "./Migrations/002_ThreadPatientsByPatient.ts";
 import Migration0003 from "./Migrations/003_Corrections.ts";
 import Migration0004 from "./Migrations/004_WaysBack.ts";
+import Migration0005 from "./Migrations/005_ReviewVersions.ts";
 
 export class MedDatabaseOpenError extends Schema.TaggedError<MedDatabaseOpenError>()(
   "MedDatabaseOpenError",
@@ -38,6 +39,7 @@ const runMigrations = Migrator.make({})({
     "2_ThreadPatientsByPatient": Migration0002,
     "3_Corrections": Migration0003,
     "4_WaysBack": Migration0004,
+    "5_ReviewVersions": Migration0005,
   }),
   table: "t3med_migrations",
 });

@@ -74,8 +74,7 @@ const readWrittenNumber = (written: string, thousands: string, decimal: string) 
 /**
  * Every number a result as written can stand for: read the English way (`1,234.5`) and the
  * Indonesian way (`1.234,5`). `9.800` has two readings, `2,6` one, `negative` and `<0,5` none.
- * The store checks a correction with it and the correction form fills its number from it, so
- * both must read a text the same way.
+ * Filing, corrections and the correction form must all read the same text the same way.
  */
 export const writtenNumberReadings = (text: string): ReadonlyArray<number> => {
   const written = text.trim();
@@ -114,18 +113,32 @@ export const MedNote = Schema.Struct({
 });
 export type MedNote = typeof MedNote.Type;
 
-/** A draft as a list names it: enough to know which row verifying a note would confirm. */
-export const MedDraftLab = Schema.Struct({
+const MedLabFlag = Schema.Literals(["low", "normal", "high"]);
+const MedReviewedRow = Schema.Struct({
   id: Schema.String,
+  /** Opaque version of the row the doctor saw, including its assignment to a patient and note. */
+  reviewVersion: Schema.String,
+});
+
+/** Keep the sheet's wording beside the catalogue's display name and the number used in charts. */
+export const MedDraftLab = Schema.Struct({
+  ...MedReviewedRow.fields,
+  noteId: Schema.String,
   testName: Schema.String,
+  testAsWritten: Schema.String,
+  value: Schema.NullOr(Schema.Number),
   valueText: Schema.String,
   unit: Schema.String,
+  referenceRange: Schema.String,
+  flag: Schema.NullOr(MedLabFlag),
   collected: Schema.String,
+  lab: Schema.String,
 });
 export type MedDraftLab = typeof MedDraftLab.Type;
 
 export const MedDraftPlan = Schema.Struct({
-  id: Schema.String,
+  ...MedReviewedRow.fields,
+  noteId: Schema.String,
   title: Schema.String,
   due: Schema.String,
 });
@@ -141,10 +154,8 @@ export const MedWaitingNote = Schema.Struct({
 export type MedWaitingNote = typeof MedWaitingNote.Type;
 
 export const MedPlan = Schema.Struct({
-  id: Schema.String,
+  ...MedDraftPlan.fields,
   patientId: Schema.NullOr(Schema.String),
-  title: Schema.String,
-  due: Schema.String,
   type: Schema.Literals(["follow_up", "lab", "imaging", "procedure", "other"]),
   status: Schema.Literals(["draft", "planned", "done", "cancelled"]),
   /** The day a done plan was done. */
@@ -154,22 +165,35 @@ export const MedPlan = Schema.Struct({
 });
 export type MedPlan = typeof MedPlan.Type;
 
+export const MedPatientDetails = Schema.Struct({
+  ...MedPatientSummary.fields,
+  sex: Schema.NullOr(MedPatientSex),
+  dateOfBirth: Schema.NullOr(Schema.String),
+  diagnoses: Schema.String,
+});
+export type MedPatientDetails = typeof MedPatientDetails.Type;
+
+export const MedVerifiedLab = Schema.Struct({
+  ...MedDraftLab.fields,
+  labTestId: Schema.String,
+  patientId: Schema.String,
+  status: Schema.Literal("verified"),
+});
+export type MedVerifiedLab = typeof MedVerifiedLab.Type;
+
 export const MedPatientHome = Schema.Struct({
-  patient: Schema.Struct({
-    ...MedPatientSummary.fields,
-    sex: Schema.NullOr(MedPatientSex),
-    dateOfBirth: Schema.NullOr(Schema.String),
-  }),
+  patient: MedPatientDetails,
   notes: Schema.Array(MedWaitingNote),
   /** Every thread linked to the patient, whether or not it filed a note for them. */
   threads: Schema.Array(Schema.Struct({ threadId: Schema.String, linkedAt: Schema.String })),
   draftLabs: Schema.Number,
   draftPlans: Schema.Number,
+  /** At most two per test, oldest first. Drafts remain in their notes. */
+  verifiedLabs: Schema.Array(MedVerifiedLab),
   upcomingPlans: Schema.Array(MedPlan),
 });
 export type MedPatientHome = typeof MedPatientHome.Type;
 
-const MedLabFlag = Schema.Literals(["low", "normal", "high"]);
 const MedLabStatus = Schema.Literals(["draft", "verified"]);
 
 /** What a result said before a correction replaced it. */
@@ -191,19 +215,10 @@ export const MedLabRevision = Schema.Struct({
 export type MedLabRevision = typeof MedLabRevision.Type;
 
 export const MedLab = Schema.Struct({
-  id: Schema.String,
+  ...MedDraftLab.fields,
   /** The catalogue row: results that share it are results of one test. */
   labTestId: Schema.String,
   testId: Schema.NullOr(Schema.String),
-  /** English for a known Test ID, else the name as the catalogue first had it written. */
-  testName: Schema.String,
-  testAsWritten: Schema.String,
-  value: Schema.NullOr(Schema.Number),
-  valueText: Schema.String,
-  unit: Schema.String,
-  referenceRange: Schema.String,
-  flag: Schema.NullOr(MedLabFlag),
-  collected: Schema.String,
   status: MedLabStatus,
   isBaseline: Schema.Boolean,
   /** The store's comparison with the baseline. The client shows these and computes none. */
@@ -221,21 +236,12 @@ export const MedLab = Schema.Struct({
       "no_verified_conversion",
     ]),
   ),
-  noteId: Schema.String,
   /** Earlier values, the latest correction first; empty for a result never corrected. */
   revisions: Schema.Array(MedLabRevision),
 });
 export type MedLab = typeof MedLab.Type;
 
 /** All that is filed for one patient: labs oldest first, plans soonest first, notes latest first. */
-export const MedPatientDetails = Schema.Struct({
-  ...MedPatientSummary.fields,
-  sex: Schema.NullOr(MedPatientSex),
-  dateOfBirth: Schema.NullOr(Schema.String),
-  diagnoses: Schema.String,
-});
-export type MedPatientDetails = typeof MedPatientDetails.Type;
-
 export const MedPatientRecord = Schema.Struct({
   patient: MedPatientDetails,
   labs: Schema.Array(MedLab),
@@ -352,14 +358,25 @@ export const MedSetRemoved = Schema.Struct({
 export const MedRemoved = Schema.Struct({ removed: Schema.Boolean, updatedAt: Schema.String });
 export const MedSetVerified = Schema.Struct({
   verified: Schema.Boolean,
+  reviewVersion: Schema.String,
   ifUpdatedAt: Schema.optionalKey(Schema.String),
 });
-export const MedVerified = Schema.Struct({ verified: Schema.Boolean, updatedAt: Schema.String });
+export const MedVerified = Schema.Struct({
+  verified: Schema.Boolean,
+  updatedAt: Schema.String,
+  reviewVersion: Schema.String,
+});
 
 /** The correction an undo takes back; refused when a later one exists. */
 export const MedUndoCorrection = Schema.Struct({ revisionId: Schema.optionalKey(Schema.String) });
 
 /** The draft rows of a note the doctor was shown: verifying confirms these and no others. */
+export const MedNoteReview = Schema.Struct({
+  labs: Schema.Array(MedReviewedRow),
+  plans: Schema.Array(MedReviewedRow),
+});
+export type MedNoteReview = typeof MedNoteReview.Type;
+
 export const MedNoteRows = Schema.Struct({
   labIds: Schema.Array(Schema.String),
   planIds: Schema.Array(Schema.String),
@@ -367,12 +384,12 @@ export const MedNoteRows = Schema.Struct({
 export type MedNoteRows = typeof MedNoteRows.Type;
 
 export const MedNoteVerified = Schema.Struct({
+  ...MedNoteRows.fields,
   labsVerified: Schema.Number,
   plansPlanned: Schema.Number,
   patientActivated: Schema.Boolean,
-  /** The rows this call verified: what its undo returns to draft. */
-  labIds: Schema.Array(Schema.String),
-  planIds: Schema.Array(Schema.String),
+  /** Only this verification's changes, with the versions required to undo them. */
+  reviewed: MedNoteReview,
 });
 export type MedNoteVerified = typeof MedNoteVerified.Type;
 
@@ -409,14 +426,14 @@ export class MedRefusedError extends Schema.TaggedError<MedRefusedError>()(
   }
 }
 
-/** An undo that came too late: the row changed after the change it would take back. */
+/** A review or undo reached the server after the row changed. */
 export class MedChangedSinceError extends Schema.TaggedError<MedChangedSinceError>()(
   "MedChangedSinceError",
   { row: Schema.Literals(["lab", "plan"]), id: Schema.String },
   { httpApiStatus: 409 },
 ) {
   override get message(): string {
-    return `This ${this.row === "lab" ? "result" : "plan"} has changed since, so it was not undone.`;
+    return `This ${this.row === "lab" ? "result" : "plan"} has changed. Review the latest version and try again.`;
   }
 }
 
@@ -596,7 +613,7 @@ class MedPatientsHttpApi extends HttpApiGroup.make("patients")
     HttpApiEndpoint.post("verifyNote", "/api/med/notes/:noteId/verify", {
       headers: BearerHeaders,
       params: NoteParams,
-      payload: MedNoteRows,
+      payload: MedNoteReview,
       success: MedNoteVerified,
       error: ChangeErrors,
     }).middleware(EnvironmentAuthenticatedAuth),
@@ -605,7 +622,7 @@ class MedPatientsHttpApi extends HttpApiGroup.make("patients")
     HttpApiEndpoint.post("unverifyNote", "/api/med/notes/:noteId/unverify", {
       headers: BearerHeaders,
       params: NoteParams,
-      payload: MedNoteRows,
+      payload: MedNoteReview,
       success: MedNoteRows,
       error: ChangeErrors,
     }).middleware(EnvironmentAuthenticatedAuth),

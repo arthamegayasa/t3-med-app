@@ -62,18 +62,28 @@ const failChanged = (error: PatientStore.RowChangedError) =>
   Effect.fail(new MedChangedSinceError({ row: error.row, id: error.id }));
 
 // No handler passes a thread, so no row is out of reach.
-const dieOutOfReach = (error: PatientStore.RowOutOfReachError) => Effect.die(error);
+const dieOutOfReach = (
+  error: PatientStore.RowOutOfReachError | PatientStore.ThreadNotLinkedError,
+) => Effect.die(error);
 
-const labForPage = <Row extends PatientStore.Lab>(lab: Row) => ({
+const labForPage = <Row extends Pick<PatientStore.Lab, "testId" | "testName" | "sourceNoteId">>(
+  lab: Row,
+) => ({
   ...lab,
   testName: testDisplayName(lab.testId) ?? lab.testName,
   noteId: lab.sourceNoteId,
+});
+
+const planForPage = <Row extends PatientStore.Plan>(plan: Row) => ({
+  ...plan,
+  noteId: plan.sourceNoteId,
 });
 
 // A note's drafts are named by the test's display name, as the Labs surface names them.
 const noteForPage = (note: PatientStore.WaitingNote) => ({
   ...note,
   draftLabRows: note.draftLabRows.map(labForPage),
+  draftPlanRows: note.draftPlanRows.map(planForPage),
 });
 
 const layerHandlers = HttpApiBuilder.group(
@@ -104,7 +114,12 @@ const layerHandlers = HttpApiBuilder.group(
               PatientNotFoundError: failMissingPatient,
             }),
           );
-          return { ...home, notes: home.notes.map(noteForPage) };
+          return {
+            ...home,
+            notes: home.notes.map(noteForPage),
+            verifiedLabs: home.verifiedLabs.map(labForPage),
+            upcomingPlans: home.upcomingPlans.map(planForPage),
+          };
         }),
       )
       .handle(
@@ -118,7 +133,7 @@ const layerHandlers = HttpApiBuilder.group(
               PatientNotFoundError: failMissingPatient,
             }),
           );
-          return { ...removed, labs: removed.labs.map(labForPage) };
+          return { labs: removed.labs.map(labForPage), plans: removed.plans.map(planForPage) };
         }),
       )
       .handle(
@@ -132,7 +147,11 @@ const layerHandlers = HttpApiBuilder.group(
               PatientNotFoundError: failMissingPatient,
             }),
           );
-          return { ...record, labs: record.labs.map(labForPage) };
+          return {
+            ...record,
+            labs: record.labs.map(labForPage),
+            plans: record.plans.map(planForPage),
+          };
         }),
       )
       .handle(
@@ -165,7 +184,7 @@ const layerHandlers = HttpApiBuilder.group(
               DateRangeError: (error) => Effect.die(error),
             }),
           );
-          return { plans };
+          return { plans: plans.map(planForPage) };
         }),
       )
       .handle(
@@ -206,6 +225,7 @@ const layerHandlers = HttpApiBuilder.group(
             Effect.catchTags({
               PatientStoreError: failStore,
               PatientNotFoundError: failMissingPatient,
+              ThreadNotLinkedError: dieOutOfReach,
               // The holder's name goes to the doctor in the answer; the error's message has none.
               PatientUrnTakenError: ({ patientId, patientName }) =>
                 Effect.fail(new MedUrnTakenError({ patientId, patientName })),
@@ -293,6 +313,7 @@ const layerHandlers = HttpApiBuilder.group(
         Effect.fn("med.patients.updatePlan")(function* (args) {
           yield* requireChangeScopes(args.endpoint.name);
           return yield* store.updatePlan({ ...args.payload, planId: args.params.planId }).pipe(
+            Effect.map(planForPage),
             Effect.catchTags({
               PatientStoreError: failStore,
               PlanNotFoundError: failMissingPlan,
@@ -352,6 +373,7 @@ const layerHandlers = HttpApiBuilder.group(
               PatientStoreError: failStore,
               NoteNotFoundError: failMissingNote,
               NoteInInboxError: refuse,
+              RowChangedError: failChanged,
             }),
           );
         }),
@@ -360,13 +382,13 @@ const layerHandlers = HttpApiBuilder.group(
         "unverifyNote",
         Effect.fn("med.patients.unverifyNote")(function* (args) {
           yield* requireChangeScopes(args.endpoint.name);
-          yield* store.returnNoteRowsToDraft(args.params.noteId, args.payload).pipe(
+          return yield* store.returnNoteRowsToDraft(args.params.noteId, args.payload).pipe(
             Effect.catchTags({
               PatientStoreError: failStore,
               NoteNotFoundError: failMissingNote,
+              RowChangedError: failChanged,
             }),
           );
-          return args.payload;
         }),
       )
       .handle(

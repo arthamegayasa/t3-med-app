@@ -3,7 +3,7 @@
  * is released: a tag pushed on any other commit, and a manual run started on another branch,
  * are refused before anything is built. Takes `--event`, `--ref` and `--sha`.
  */
-// @effect-diagnostics nodeBuiltinImport:off - A command-line entry point with no Effect runtime.
+// oxlint-disable effecttsgo/node-builtin-import -- A command-line entry point with no Effect runtime.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeProcess from "node:process";
 import * as NodeURL from "node:url";

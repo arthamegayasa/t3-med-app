@@ -7,11 +7,12 @@ import { commandLabel } from "../components/settings/KeybindingsSettings.logic";
 import {
   filterAvailableSettingsSearchItems,
   searchSettings,
-  SETTINGS_NAV_GROUPS,
+  settingsNavGroups,
   SETTINGS_SECTION_LABELS,
 } from "../components/settings/settingsSearch";
 import {
   buildDraftActionMenuItems,
+  buildSidebarThreadMenuItems,
   buildThreadActionMenuItems,
 } from "../components/threadActionMenu.logic";
 import {
@@ -34,8 +35,6 @@ import {
   patientSettingText,
   patientWhenLabel,
   patientWording,
-  readOnlyOrPatient,
-  showsVersionNotice,
 } from "./medHidden";
 
 // Upstream's own source, as text: an id or a sentence T3 Med names must still be written there.
@@ -75,13 +74,17 @@ const everySetting = filterAvailableSettingsSearchItems({
   managedTunnelActive: true,
   hasPeerLinkHost: true,
   hasFastWorktreeCheckoutEnvironment: true,
+  hasAgentFeedbackEnvironment: true,
+  hasSecretProvidersEnvironment: true,
+  hasMcpGatewayEnvironment: true,
   hasTextGeneratorsEnvironment: true,
   hasPrimaryEnvironment: true,
 });
 
 describe("Settings in a patient workspace", () => {
   it("lists the pages a doctor uses, and drops the Code group whole", () => {
-    expect(patientSettingsNavGroups(SETTINGS_NAV_GROUPS).map((group) => group.paths)).toEqual([
+    const groups = patientSettingsNavGroups(settingsNavGroups(true, true));
+    expect(groups.map((group) => group.paths)).toEqual([
       [
         "/settings/general",
         "/settings/appearance",
@@ -114,7 +117,7 @@ describe("Settings in a patient workspace", () => {
     }
     const card = await source("../components/settings/ProviderInstanceCard.tsx");
     for (const title of MED_UPSTREAM_NAMES.settingsSectionTitles) {
-      expect(card.includes(`title="${title}"`), title).toBe(true);
+      expect(card.includes(`title={gt\`${title}\`}`), title).toBe(true);
       // Only a section without an anchor is hidden by its title.
       expect(hidesSettingsSection(undefined, title), title).toBe(true);
       expect(hidesSettingsSection("some-other-section", title), title).toBe(false);
@@ -157,7 +160,11 @@ describe("Settings in a patient workspace", () => {
       "archive",
       "keep-awake-while-agents-work",
       "continue-threads-after-server-update",
-      "prompt-suggestions-beta",
+      "provider-update-checks",
+      "prompt-suggestions",
+      "thread-groups",
+      "side-thread-open-target",
+      "thread-popout-windows",
     ]) {
       expect(ids.has(id), id).toBe(true);
     }
@@ -186,7 +193,9 @@ describe("pages opened by their URL", () => {
     for (const path of MED_UPSTREAM_NAMES.settingsPaths) {
       expect(patientRedirect(path), path).toBe("/settings/general");
     }
-    expect(patientRedirect("/pull-requests")).toBe("/patients");
+    for (const path of ["/issues", "/workflows", "/pull-requests"]) {
+      expect(patientRedirect(path)).toBe("/patients");
+    }
     expect(patientRedirect("/pull-requests/anything")).toBe("/patients");
   });
 
@@ -218,6 +227,8 @@ describe("keyboard shortcuts of hidden controls", () => {
       "terminal.splitVertical",
       "terminal.new",
       "terminal.close",
+      "terminal.previous",
+      "terminal.next",
       "threadPanel.toggle",
       "pullRequest.copyNumber",
       "diff.toggle",
@@ -227,7 +238,6 @@ describe("keyboard shortcuts of hidden controls", () => {
       "preview.zoomIn",
       "preview.zoomOut",
       "preview.resetZoom",
-      "preview.find",
       "filePicker.toggle",
       "projectSearch.toggle",
       "composer.host",
@@ -253,6 +263,7 @@ describe("keyboard shortcuts of hidden controls", () => {
       "rightPanel.toggleMaximized",
       "rightPanel.close",
       "view.reopenClosed",
+      "preview.find",
       "commandPalette.toggle",
       "usage.open",
       "theme.select",
@@ -262,6 +273,7 @@ describe("keyboard shortcuts of hidden controls", () => {
       "composer.sendAlternate",
       "composer.sendBackground",
       "composer.sendAndNewThread",
+      "composer.sendAndNextThread",
       "composer.dictation",
       "composer.effort",
       "composer.increaseEffort",
@@ -270,6 +282,7 @@ describe("keyboard shortcuts of hidden controls", () => {
       "chat.new",
       "chat.newLocal",
       "chat.find",
+      "chat.citeSelection",
       "usage.cost",
       "usage.tokens",
       "usage.limits",
@@ -288,6 +301,7 @@ describe("keyboard shortcuts of hidden controls", () => {
       "thread.copyReference",
       "thread.settle",
       "thread.pin",
+      "thread.popout",
       "thread.regenerateTitle",
       "thread.undo",
     ]);
@@ -332,9 +346,16 @@ describe("keyboard shortcuts of hidden controls", () => {
     expect(patientKeybindings(rules)).toBe(rules);
   });
 
-  it("labels a condition without the terminal and the browser, which are never in focus", () => {
+  it("labels right-panel focus and hides the unavailable terminal guard", () => {
     expect(patientWhenLabel("!terminalFocus")).toBe("");
-    expect(patientWhenLabel("!terminalFocus && !previewFocus")).toBe("");
+    expect(patientWhenLabel("!terminalFocus && !previewFocus")).toBe("Outside the right panel");
+    expect(patientWhenLabel("previewFocus")).toBe("Right panel focused");
+    expect(
+      patientWhenLabel("(!terminalFocus && (!editableFocus || composerFocus)) && composerEmpty"),
+    ).toBe("((!editableFocus || composerFocus)) && composerEmpty");
+    expect(patientWhenLabel("(!terminalFocus && !previewFocus) && !editableFocus")).toBe(
+      "(Outside the right panel) && !editableFocus",
+    );
     expect(patientWhenLabel("rightPanelOpen && !terminalFocus")).toBe("rightPanelOpen");
     expect(patientWhenLabel("")).toBe("");
     expect(patientWhenLabel("isDesktop")).toBe("isDesktop");
@@ -346,7 +367,7 @@ describe("keyboard shortcuts of hidden controls", () => {
         "when" in rule && rule.when !== undefined ? rule.when.split("&&") : [],
       ).map((term) => term.trim()),
     );
-    for (const term of ["!terminalFocus", "!previewFocus"]) {
+    for (const term of ["!terminalFocus"]) {
       expect(MED_UPSTREAM_NAMES.neverTrueConditions.has(term), term).toBe(true);
       expect(conditions.has(term), term).toBe(true);
     }
@@ -362,7 +383,7 @@ describe("menus of a thread and a draft", () => {
     canOperate: true,
     canFind: true,
     branch: "main",
-    projectFilter: { label: "T3 Med", isActive: false },
+    hasCompletedRun: true,
     isPinned: false,
     isSettled: false,
     autoSettleEnabled: true,
@@ -382,6 +403,42 @@ describe("menus of a thread and a draft", () => {
     canTurnIntoProject: true,
   };
 
+  it("keeps sharing, changing workspaces and remote continuation out of both thread menus", () => {
+    for (const canOperate of [false, true]) {
+      const input = {
+        ...state,
+        canOperate,
+        canShareWithGuest: true,
+        canContinueElsewhere: true,
+        canMoveWorkspace: true,
+        confirmsDelete: true,
+      };
+      for (const entries of [
+        buildSidebarThreadMenuItems(input),
+        buildThreadActionMenuItems(input),
+      ]) {
+        const ids = entries.flatMap((entry) => [
+          entry.id,
+          ...(entry.children ?? []).map((child) => child.id),
+        ]);
+        expect(ids).toContain("copy-thread-id");
+        expect(ids).toContain("archive");
+        for (const id of [
+          "share-guest",
+          "continue-elsewhere",
+          "move-workspace",
+          "turn-into-project",
+          "copy-branch",
+          "copy-path",
+        ]) {
+          expect(ids).not.toContain(id);
+        }
+        if (!canOperate)
+          expect(entries.find((entry) => entry.id === "archive")?.disabled).toBe(true);
+      }
+    }
+  });
+
   it("offers a thread's own actions and nothing about its project, branch or folder", () => {
     const items = buildThreadActionMenuItems(state);
     expect(items.map((item) => item.id)).toEqual([
@@ -398,8 +455,8 @@ describe("menus of a thread and a draft", () => {
       "delete",
     ]);
     expect(items.find((item) => item.id === "copy")?.children?.map((child) => child.id)).toEqual([
-      "copy-thread",
       "copy-thread-id",
+      "copy-thread",
     ]);
   });
 
@@ -442,6 +499,7 @@ describe("the command palette", () => {
     expect(kept).toEqual([
       "action:copy-thread-reference",
       "action:new-thread",
+      "action:open-thread-subagents",
       "action:restart-agent-session",
       "action:settings",
       "action:usage",
@@ -453,6 +511,8 @@ describe("the command palette", () => {
       "action:add-project:wsl-folder",
       "action:copy-prompt-link",
       "action:copy-prompt-link-with-context",
+      "action:custom-frontend",
+      "action:issues",
       "action:link-pull-request",
       "action:new-project",
       "action:new-thread-in",
@@ -462,10 +522,13 @@ describe("the command palette", () => {
       "action:project-pin",
       "action:project-settings",
       "action:pull-requests",
+      "action:restore-bundled-frontend",
       "action:search-project-contents",
       "action:share-thread-with-guest",
       "action:triage",
+      "action:use-custom-frontend",
       "action:use-in-another-app",
+      "action:workflows",
       "find-in-browser-page",
     ]);
     // Each hidden id is one upstream still writes; a renamed one would come back unseen.
@@ -557,7 +620,8 @@ describe("upstream's sentences that name what a patient workspace hides", () => 
   const writtenIn: Readonly<Record<string, string>> = {
     "Search commands, projects, and threads...": "../components/CommandPalette.logic.ts",
     "No matching commands, projects, or threads.": "../components/CommandPaletteResults.tsx",
-    "Pull Request: Copy Link or Thread": "../components/settings/KeybindingsSettings.logic.ts",
+    "Preview: Find on Page": "../components/settings/KeybindingsSettings.logic.ts",
+    "Copy Link: Right Panel or Thread": "../components/settings/KeybindingsSettings.logic.ts",
     "Default model for new threads, selected automatically. Projects can override it.":
       "../components/settings/ProjectDefaultsSettings.tsx",
     "Default model for new threads. Projects can override it.":
@@ -595,7 +659,9 @@ describe("upstream's sentences that name what a patient workspace hides", () => 
       Object.keys(MED_UPSTREAM_NAMES.wording).toSorted(),
     );
     for (const [sentence, path] of Object.entries(writtenIn)) {
-      expect((await source(path)).includes(`"${sentence}"`), sentence).toBe(true);
+      const text = await source(path);
+      const present = text.includes(`"${sentence}"`) || text.includes(`\`${sentence}\``);
+      expect(present, sentence).toBe(true);
       const shown = patientWording(sentence);
       expect(shown, sentence).not.toBe(sentence);
       expect(shown, sentence).not.toMatch(
@@ -609,6 +675,7 @@ describe("upstream's sentences that name what a patient workspace hides", () => 
   it("reach the screen through the places that draw them", () => {
     expect(getCommandPaletteInputPlaceholder("root")).toBe("Search commands and threads...");
     // "copy link" still finds it in Settings search, as upstream's own test asks.
+    expect(commandLabel("preview.find")).toBe("Find in Document");
     expect(commandLabel("thread.copyReference")).toBe("Thread: Copy Link");
     // A Settings row's description, by its sentence or, where upstream writes markup, its row.
     expect(patientSettingText(undefined, "Code blocks, diffs, and file previews.")).toBe(
@@ -620,16 +687,6 @@ describe("upstream's sentences that name what a patient workspace hides", () => 
     );
     expect(patientSettingText("send-shortcut", markup)).toBe(markup);
     expect(patientSettingText("send-shortcut", "Enter sends.")).toBe("Enter sends.");
-  });
-});
-
-describe("a provider's card", () => {
-  it("warns that the installed CLI is not supported, and never offers to update it", () => {
-    expect(showsVersionNotice(true)).toBe(true);
-    // A notice that only says a newer version exists has nothing left to say.
-    expect(showsVersionNotice(false)).toBe(false);
-    expect(readOnlyOrPatient(false)).toBe(true);
-    expect(readOnlyOrPatient(undefined)).toBe(true);
   });
 });
 

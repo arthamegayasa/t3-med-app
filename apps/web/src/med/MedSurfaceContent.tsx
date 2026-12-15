@@ -26,6 +26,7 @@ import {
   TableRow,
 } from "../components/ui/table";
 import { useRightPanelStore } from "../rightPanelStore";
+import { questionWaits } from "./medChangeLogic";
 import {
   patientRecordAtom,
   selectedLabTestAtom,
@@ -184,40 +185,51 @@ function LatestResults({
           </TableRow>
         </TableHeader>
         <TableBody>
-          {tests.map(({ labTestId, name, latest }) => (
-            <TableRow key={labTestId}>
-              <TableCell className="whitespace-normal">
-                <button
-                  type="button"
-                  aria-label={`${name}: ${opens}`}
-                  onClick={() => onOpenTest(labTestId)}
-                  className="inline-flex cursor-pointer items-center gap-0.5 rounded-sm text-left font-medium outline-hidden ring-ring hover:underline focus-visible:ring-2 focus-visible:ring-inset"
-                >
-                  {name}
-                  <ChevronRightIcon
-                    aria-hidden
-                    className="size-3.5 shrink-0 text-muted-foreground"
-                  />
-                </button>
-              </TableCell>
-              <TableCell>
-                <span className="inline-flex items-center gap-1.5 tabular-nums">
-                  {valueLabel(latest)}
-                  {latest.status === "draft" ? (
-                    <Badge variant="outline" size="sm">
-                      Draft
-                    </Badge>
+          {tests.map(({ labTestId, name, latest, results }) => {
+            const confirmed = results.findLast(
+              (row) => row.status === "verified" && row.id !== latest.id,
+            );
+            return (
+              <TableRow key={labTestId}>
+                <TableCell className="whitespace-normal">
+                  <button
+                    type="button"
+                    aria-label={`${name}: ${opens}`}
+                    onClick={() => onOpenTest(labTestId)}
+                    className="inline-flex cursor-pointer items-center gap-0.5 rounded-sm text-left font-medium outline-hidden ring-ring hover:underline focus-visible:ring-2 focus-visible:ring-inset"
+                  >
+                    {name}
+                    <ChevronRightIcon
+                      aria-hidden
+                      className="size-3.5 shrink-0 text-muted-foreground"
+                    />
+                  </button>
+                </TableCell>
+                <TableCell>
+                  <span className="inline-flex items-center gap-1.5 tabular-nums">
+                    {valueLabel(latest)}
+                    {latest.status === "draft" ? (
+                      <Badge variant="outline" size="sm">
+                        Draft
+                      </Badge>
+                    ) : null}
+                  </span>
+                  {confirmed ? (
+                    <div className="whitespace-normal text-muted-foreground text-xs tabular-nums">
+                      {latest.status === "draft" ? "Last verified" : "Previous verified"} ·{" "}
+                      {valueLabel(confirmed)} · {formatDay(confirmed.collected, today)}
+                    </div>
                   ) : null}
-                </span>
-              </TableCell>
-              <TableCell>
-                <FlagBadge flag={latest.flag} />
-              </TableCell>
-              <TableCell className="text-right">
-                <Quiet>{formatDay(latest.collected, today)}</Quiet>
-              </TableCell>
-            </TableRow>
-          ))}
+                </TableCell>
+                <TableCell>
+                  <FlagBadge flag={latest.flag} />
+                </TableCell>
+                <TableCell className="text-right">
+                  <Quiet>{formatDay(latest.collected, today)}</Quiet>
+                </TableCell>
+              </TableRow>
+            );
+          })}
         </TableBody>
       </Table>
     </div>
@@ -537,7 +549,7 @@ function HistoryRow({ entry, today }: { readonly entry: TimelineEntry; readonly 
           <MedPage.Detail>{entry.note.summary}</MedPage.Detail>
         )}
       </span>
-      {entry.note.needsYou.trim() === "" ? null : (
+      {!questionWaits(entry.note) ? null : (
         <Badge variant="info" size="sm">
           Needs you
         </Badge>

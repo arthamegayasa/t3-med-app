@@ -166,11 +166,13 @@ function home(id: string, urn: string | null, more: Partial<MedPatientHome> = {}
       lastChatAt: null,
       sex: "female",
       dateOfBirth: "1970-01-01",
+      diagnoses: "",
     },
     notes: [],
     threads: [],
     draftLabs: 0,
     draftPlans: 0,
+    verifiedLabs: [],
     upcomingPlans: [],
     ...more,
   };
@@ -306,6 +308,8 @@ it("does not start a chat for a patient who has no URN, and says why", async () 
 function lab(fields: Partial<MedLab> & Pick<MedLab, "id" | "collected">): MedLab {
   return {
     labTestId: "test-ldl",
+    reviewVersion: `${fields.id}-v1`,
+    lab: "",
     testId: "ldl",
     testName: "LDL cholesterol",
     testAsWritten: "LDL",
@@ -468,6 +472,9 @@ it("opens Labs on the test chosen in Summary", async () => {
 
   // Until a test is chosen, Labs shows the first one, A to Z, that has a trend.
   await expect.element(screen.getByRole("table", { name: "Results of HbA1c" })).toBeVisible();
+  await expect
+    .element(screen.getByText("Last verified · 162 mg/dL · 21 Aug").first())
+    .toBeVisible();
   await screen.getByRole("button", { name: "LDL cholesterol: open in Labs" }).click();
 
   await expect
@@ -490,6 +497,17 @@ it("keeps what is coming up apart from the history, and marks each lab line", as
       "/api/med/patients/p-time/record": {
         ...RECORD,
         patient: { ...RECORD.patient, id: "p-time" },
+        notes: [
+          {
+            id: "n-done",
+            threadId: null,
+            title: "Answered",
+            summary: "",
+            date: "2026-08-21",
+            needsYou: "Which lab?",
+            needsYouHandledAt: "2026-08-21T11:00:00.000Z",
+          },
+        ],
         labs: [
           { ...RECORD.labs[0], flag: "high" },
           { ...RECORD.labs[1], collected: "2026-08-21" },
@@ -497,6 +515,8 @@ it("keeps what is coming up apart from the history, and marks each lab line", as
         plans: [
           {
             id: "plan-open",
+            reviewVersion: "plan-open-v1",
+            noteId: "note-1",
             patientId: "p-time",
             title: "Repeat lipid panel",
             due: "2027-01-10",
@@ -507,6 +527,8 @@ it("keeps what is coming up apart from the history, and marks each lab line", as
           },
           {
             id: "plan-done",
+            reviewVersion: "plan-done-v1",
+            noteId: "note-1",
             patientId: "p-time",
             title: "Head CT",
             due: "2026-08-20",
@@ -528,6 +550,8 @@ it("keeps what is coming up apart from the history, and marks each lab line", as
     .toBeVisible();
   const history = screen.getByRole("heading", { name: "History" });
   await expect.element(history).toBeVisible();
+  await expect.element(screen.getByText("Answered")).toBeVisible();
+  await expect.element(screen.getByText("Needs you")).not.toBeInTheDocument();
   // An open plan is not history, however far ahead it is due; a finished one is.
   expect(
     screen
@@ -603,6 +627,7 @@ function RealLauncher() {
       onCloseOtherSurfaces={noop}
       onCloseSurfacesToRight={noop}
       onCloseAllSurfaces={noop}
+      onCloseSelectedSurfaces={noop}
       onCopyFilePath={noop}
       onAddBrowser={noop}
       onAddBrowserInProfile={noop}
@@ -710,6 +735,8 @@ const CORRECTED: MedPatientRecord = {
     {
       id: "plan-1",
       patientId: "p-fix",
+      noteId: "note-1",
+      reviewVersion: "plan-1-v1",
       title: "Repeat lipid panel",
       due: "2027-01-10",
       type: "lab",
@@ -828,7 +855,7 @@ it("corrects a result from its row, and keeps the form open on what the server r
   await page.getByRole("button", { name: "Undo" }).click();
   await expect.element(page.getByText("Could not undo the correction")).toBeVisible();
   await expect
-    .element(page.getByText("This result has changed since, so it was not undone."))
+    .element(page.getByText("This result has changed. Review the latest version and try again."))
     .toBeVisible();
   expect(state.sent.at(-1)).toEqual([
     "POST /api/med/labs/l1/undo-correction",
@@ -847,7 +874,9 @@ it("returns a verified result to draft, and undoes a correction from its row", a
       "/api/med/patients/p-fix/record": CORRECTED,
     },
     writes: {
-      "PUT /api/med/labs/l1/verified": { body: { verified: false, updatedAt: STAMP } },
+      "PUT /api/med/labs/l1/verified": {
+        body: { verified: false, updatedAt: STAMP, reviewVersion: "l1-v2" },
+      },
       "POST /api/med/labs/l2/undo-correction": { body: { ...CORRECTED.labs[1], revisions: [] } },
     },
   });
@@ -866,8 +895,11 @@ it("returns a verified result to draft, and undoes a correction from its row", a
   await page.getByRole("menuitem", { name: "Undo last correction" }).click();
   await expect.element(page.getByText("Put back what LDL cholesterol said before")).toBeVisible();
   expect(state.sent).toEqual([
-    ["PUT /api/med/labs/l1/verified", { verified: false }],
-    ["PUT /api/med/labs/l1/verified", { verified: true, ifUpdatedAt: STAMP }],
+    ["PUT /api/med/labs/l1/verified", { verified: false, reviewVersion: "l1-v1" }],
+    [
+      "PUT /api/med/labs/l1/verified",
+      { verified: true, ifUpdatedAt: STAMP, reviewVersion: "l1-v2" },
+    ],
     ["POST /api/med/labs/l2/undo-correction", { revisionId: "rev-1" }],
   ]);
 });
@@ -927,14 +959,42 @@ const WAITING: MedWaitingNote = {
   draftLabRows: [
     {
       id: "l1",
+      noteId: "note-1",
+      reviewVersion: "l1-v1",
       testName: "LDL cholesterol",
+      testAsWritten: "LDL",
+      value: 162,
+      referenceRange: "< 100",
+      flag: "high",
+      lab: "Example lab",
       valueText: "162",
       unit: "mg/dL",
       collected: "2026-11-06",
     },
-    { id: "l2", testName: "Anti-dsDNA", valueText: "negative", unit: "", collected: "2026-11-06" },
+    {
+      id: "l2",
+      noteId: "note-1",
+      reviewVersion: "l2-v1",
+      testAsWritten: "Anti-dsDNA",
+      value: null,
+      referenceRange: "",
+      flag: null,
+      lab: "",
+      testName: "Anti-dsDNA",
+      valueText: "negative",
+      unit: "",
+      collected: "2026-11-06",
+    },
   ],
-  draftPlanRows: [{ id: "plan-1", title: "Repeat lipid panel", due: "2027-01-10" }],
+  draftPlanRows: [
+    {
+      id: "plan-1",
+      noteId: "note-1",
+      reviewVersion: "plan-1-v1",
+      title: "Repeat lipid panel",
+      due: "2027-01-10",
+    },
+  ],
 };
 
 const ASKED: MedWaitingNote = {
@@ -949,7 +1009,17 @@ const ASKED: MedWaitingNote = {
 };
 
 it("verifies the drafts a note lists on Needs you and no others, with an undo", async () => {
-  const rows = { labIds: ["l1", "l2"], planIds: ["plan-1"] };
+  const rows = {
+    labs: [
+      { id: "l1", reviewVersion: "l1-v1" },
+      { id: "l2", reviewVersion: "l2-v1" },
+    ],
+    plans: [{ id: "plan-1", reviewVersion: "plan-1-v1" }],
+  };
+  const reviewed = {
+    labs: [{ id: "l2", reviewVersion: "l2-v2" }],
+    plans: [{ id: "plan-1", reviewVersion: "plan-1-v2" }],
+  };
   setup({
     primaryEnvironmentId: PRIMARY,
     mayRead: true,
@@ -975,6 +1045,7 @@ it("verifies the drafts a note lists on Needs you and no others, with an undo", 
           patientActivated: false,
           labIds: ["l2"],
           planIds: ["plan-1"],
+          reviewed,
         },
       },
       "POST /api/med/notes/note-1/unverify": { body: { labIds: ["l2"], planIds: ["plan-1"] } },
@@ -989,17 +1060,19 @@ it("verifies the drafts a note lists on Needs you and no others, with an undo", 
   // The note says what it would verify, row by row; the row itself still opens its chat.
   await expect.element(screen.getByRole("link", { name: /Labs 6 Nov/ })).toBeVisible();
   const drafts = screen.getByRole("list", { name: "Drafts from Labs 6 Nov" });
-  expect(
-    drafts
-      .getByRole("listitem")
-      .elements()
-      .map((item) => item.textContent),
-  ).toEqual([
-    "LDL cholesterol 162 mg/dL, 6 Nov",
-    "Anti-dsDNA negative, 6 Nov",
-    "Plan: Repeat lipid panel, due 10 Jan 2027",
-  ]);
-  expect(screen.getByRole("button", { name: /^Verify / }).elements()).toHaveLength(1);
+  await expect.element(drafts.getByRole("listitem")).toHaveLength(3);
+  await expect.element(drafts.getByText("LDL cholesterol 162 mg/dL, 6 Nov")).toBeVisible();
+  await expect.element(drafts.getByText("As written · LDL")).toBeVisible();
+  await expect.element(drafts.getByText("Reference · < 100")).toBeVisible();
+  await expect.element(drafts.getByText("Recorded flag · high")).toBeVisible();
+  await expect.element(drafts.getByText("Example lab")).toBeVisible();
+  await expect.element(drafts.getByText("Anti-dsDNA negative, 6 Nov")).toBeVisible();
+  await expect
+    .element(drafts.getByText("Plan · Repeat lipid panel, due 10 Jan 2027"))
+    .toBeVisible();
+  await expect.element(screen.getByRole("link", { name: "Open source chat" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: /^Verify / })).toBeDisabled();
+  await screen.getByRole("button", { name: "Select all from Labs 6 Nov" }).click();
   await screen.getByRole("button", { name: "Verify 2 results and 1 plan from Labs 6 Nov" }).click();
 
   // The toast names the patient and what was verified, by what the server says it did.
@@ -1015,7 +1088,7 @@ it("verifies the drafts a note lists on Needs you and no others, with an undo", 
     .toBeVisible();
   expect(state.sent).toEqual([
     ["POST /api/med/notes/note-1/verify", rows],
-    ["POST /api/med/notes/note-1/unverify", { labIds: ["l2"], planIds: ["plan-1"] }],
+    ["POST /api/med/notes/note-1/unverify", reviewed],
   ]);
 
   // A note that only asks something has one control, which takes it off this page.
@@ -1054,6 +1127,8 @@ it("shows each plan's status on a patient's page, moves a note to the Inbox and 
         plans: [
           {
             id: "plan-9",
+            noteId: "note-1",
+            reviewVersion: "plan-9-v1",
             title: "Brain MRI",
             due: "2026-12-01",
             removedAt: "2026-11-15T03:00:00.000Z",
@@ -1069,6 +1144,7 @@ it("shows each plan's status on a patient's page, moves a note to the Inbox and 
           patientActivated: false,
           labIds: ["l1"],
           planIds: [],
+          reviewed: { labs: [{ id: "l1", reviewVersion: "l1-v2" }], plans: [] },
         },
       },
       "POST /api/med/notes/note-1/inbox": { body: { noteId: "note-1" } },
@@ -1087,7 +1163,8 @@ it("shows each plan's status on a patient's page, moves a note to the Inbox and 
   await page.getByRole("menuitem", { name: "Verify 1 result…" }).click();
   const verifying = page.getByRole("alertdialog", { name: "Verify 1 result from Labs 6 Nov?" });
   await expect.element(verifying.getByText("LDL cholesterol 162 mg/dL, 6 Nov")).toBeVisible();
-  await verifying.getByRole("button", { name: "Verify" }).click();
+  await verifying.getByRole("checkbox", { name: /LDL cholesterol/ }).click();
+  await verifying.getByRole("button", { name: /Verify 1 result/ }).click();
   await expect.element(page.getByText("Verified 1 result for Ni Made Suartini")).toBeVisible();
 
   await screen.getByRole("button", { name: "Actions for Labs 6 Nov" }).click();
@@ -1108,7 +1185,10 @@ it("shows each plan's status on a patient's page, moves a note to the Inbox and 
   await expect.element(page.getByText("Put back Brain MRI")).toBeVisible();
 
   expect(state.sent).toEqual([
-    ["POST /api/med/notes/note-1/verify", { labIds: ["l1"], planIds: [] }],
+    [
+      "POST /api/med/notes/note-1/verify",
+      { labs: [{ id: "l1", reviewVersion: "l1-v1" }], plans: [] },
+    ],
     ["POST /api/med/notes/note-1/inbox", null],
     ["PUT /api/med/plans/plan-9/removed", { removed: false }],
   ]);
@@ -1166,6 +1246,8 @@ function threadRow(environmentId: EnvironmentId, id: string, title: string) {
   return (
     <SidebarSearchResultRow
       isSettled={false}
+      scrollIntoView={false}
+      onContextMenu={noop}
       thread={makeThreadFixture({ environmentId, id: ThreadId.make(id), title })}
       project={null}
       // What the sidebar hands every row in T3 Med: no project is named.
@@ -1232,4 +1314,259 @@ it("names each thread's patient on its sidebar row from one read, with the URN i
   await userEvent.hover(row("LDL follow-up"));
   await expect.element(page.getByText("URN 00-12-34-56")).toBeVisible();
   await expect.element(page.getByText("Ni Made Suartini", { exact: true })).toBeVisible();
+});
+
+it("requires a new review after a correction and never sends unselected or late rows", async () => {
+  const results = (note: MedWaitingNote) => ({
+    inbox: [],
+    patients: [
+      {
+        patient: home("p-stale", "99-00-00-01").patient,
+        draftLabs: 2,
+        draftPlans: 1,
+        notes: [note],
+      },
+    ],
+  });
+  const verify = "POST /api/med/notes/note-1/verify";
+  setup({
+    primaryEnvironmentId: PRIMARY,
+    mayRead: true,
+    responses: { "/api/med/needs-you": results(WAITING) },
+    writes: {
+      [verify]: { status: 409, body: { _tag: "MedChangedSinceError", row: "lab", id: "l1" } },
+    },
+  });
+  await using screen = await render(inApp(<NeedsYouPage />));
+  await screen.getByRole("checkbox", { name: /LDL cholesterol/ }).click();
+  state.responses["/api/med/needs-you"] = results({
+    ...WAITING,
+    draftLabRows: [
+      { ...WAITING.draftLabRows[0]!, valueText: "125", value: 125, reviewVersion: "l1-v2" },
+      WAITING.draftLabRows[1]!,
+      {
+        ...WAITING.draftLabRows[0]!,
+        id: "late",
+        valueText: "9.800",
+        value: null,
+        testName: "Leukocytes",
+        reviewVersion: "late-v1",
+      },
+    ],
+  });
+  await screen.getByRole("button", { name: "Verify 1 result from Labs 6 Nov" }).click();
+  await expect
+    .element(page.getByText("This result has changed. Review the latest version and try again."))
+    .toBeVisible();
+  await expect.element(screen.getByText("LDL cholesterol 125 mg/dL, 6 Nov")).toBeVisible();
+  await expect.element(screen.getByText("Text only · not compared")).toHaveLength(2);
+  await expect.element(screen.getByRole("button", { name: /^Verify / })).toBeDisabled();
+  expect(state.sent).toEqual([
+    [verify, { labs: [{ id: "l1", reviewVersion: "l1-v1" }], plans: [] }],
+  ]);
+});
+
+it("shows the draft evidence without verification controls in a read-only session", async () => {
+  setup({
+    primaryEnvironmentId: PRIMARY,
+    mayRead: true,
+    mayChange: false,
+    responses: {
+      "/api/med/needs-you": {
+        inbox: [],
+        patients: [
+          {
+            patient: home("p-reader", "99-00-00-02").patient,
+            draftLabs: 2,
+            draftPlans: 1,
+            notes: [{ ...WAITING, threadId: null }],
+          },
+        ],
+      },
+    },
+  });
+  await using screen = await render(inApp(<NeedsYouPage />));
+  await expect.element(screen.getByText("No linked source chat")).toBeVisible();
+  await expect.element(screen.getByText("Reference · < 100")).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: /^Verify/ })).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("checkbox")).not.toBeInTheDocument();
+  expect(state.sent).toEqual([]);
+});
+
+const exampleHome = (patientId: string, urn: string): MedPatientHome => {
+  const base = home(patientId, urn);
+  const reading = {
+    ...WAITING.draftLabRows[0]!,
+    patientId,
+    status: "verified" as const,
+    labTestId: "ldl",
+  };
+  const plan = { ...CORRECTED.plans[0]!, patientId };
+  return {
+    ...base,
+    patient: { ...base.patient, name: "Example A", diagnoses: "Follow-up after stroke" },
+    notes: [
+      { ...WAITING, draftLabRows: [{ ...WAITING.draftLabRows[0]!, valueText: "457", value: 457 }] },
+    ],
+    draftLabs: 1,
+    draftPlans: 1,
+    verifiedLabs: [
+      {
+        ...reading,
+        id: "ldl-1",
+        collected: "2026-02-17",
+        valueText: "3,31",
+        value: 3.31,
+        unit: "mmol/L",
+      },
+      { ...reading, id: "ldl-2", collected: "2026-03-09", valueText: "115", value: 115 },
+      { ...reading, id: "wrong", patientId: "other", valueText: "197", value: 197 },
+    ],
+    upcomingPlans: [plan, { ...plan, id: "draft", title: "Unconfirmed plan", status: "draft" }],
+  };
+};
+
+it("starts an editable discussion with only the selected patient's verified results, dates and sources", async () => {
+  const { openDraft } = setup({
+    primaryEnvironmentId: PRIMARY,
+    mayRead: true,
+    projects: [project("elsewhere", OTHER), project("clinic", PRIMARY)],
+    responses: { "/api/med/patients/p-case": exampleHome("p-case", "99-00-00-01") },
+  });
+  await using screen = await render(inApp(<PatientHomePage patientId="p-case" />));
+  const table = screen.getByRole("table", { name: "Verified results" });
+  await expect.element(table.getByText("115 mg/dL")).toBeVisible();
+  await expect.element(table.getByText("3,31 mmol/L")).toBeVisible();
+  await expect.element(screen.getByText("Follow-up after stroke")).toBeVisible();
+  expect(table.element().textContent).not.toMatch(/457|197/);
+  await screen.getByRole("button", { name: "Discuss case" }).click();
+  const dialog = page.getByRole("dialog", { name: "Discuss case" });
+  const open = dialog.getByRole("button", { name: "Prepare draft" });
+  await expect.element(open).toBeDisabled();
+  await expect.element(dialog.getByText("Unconfirmed plan")).not.toBeInTheDocument();
+  await dialog.getByRole("checkbox", { name: /LDL cholesterol/ }).click();
+  await open.click();
+  expect(openDraft).toHaveBeenCalledExactlyOnceWith(
+    { environmentId: PRIMARY, projectId: ProjectId.make("clinic") },
+    { prompt: expect.stringContaining("URN 99-00-00-01 (Example A)") },
+  );
+  const prompt = (openDraft.mock.calls[0]![1] as { prompt: string }).prompt;
+  expect(prompt.split("\n")[0]).toContain("Discuss case");
+  for (const evidence of [
+    "LDL cholesterol",
+    "115 mg/dL",
+    "2026-03-09",
+    "3,31 mmol/L",
+    "2026-02-17",
+    "Labs 6 Nov",
+  ]) {
+    expect(prompt).toContain(evidence);
+  }
+  expect(prompt).not.toMatch(/457|197|Unconfirmed plan|Repeat lipid panel|Follow-up after stroke/);
+  expect(state.sent).toEqual([]);
+});
+
+it("opens a draft to attach results for one URN and leaves the filing decision to review", async () => {
+  const { openDraft } = setup({
+    primaryEnvironmentId: PRIMARY,
+    mayRead: true,
+    projects: [project("clinic", PRIMARY)],
+    responses: { "/api/med/patients/p-add": exampleHome("p-add", "99-00-00-02") },
+  });
+  await using screen = await render(inApp(<PatientHomePage patientId="p-add" />));
+  await screen.getByRole("button", { name: "Add results" }).click();
+  expect(openDraft).toHaveBeenCalledExactlyOnceWith(
+    { environmentId: PRIMARY, projectId: ProjectId.make("clinic") },
+    { prompt: expect.stringContaining("URN 99-00-00-02 (Example A)") },
+  );
+  const prompt = (openDraft.mock.calls[0]![1] as { prompt: string }).prompt;
+  expect(prompt.split("\n")[0]).toContain("Add results");
+  for (const requirement of ["draft", "patient_file", "ambiguous", "identity"])
+    expect(prompt).toContain(requirement);
+  expect(prompt).not.toMatch(/115 mg|457|197|99-00-00-01/);
+  expect(state.sent).toEqual([]);
+});
+
+it("discards a discussion selection on a change of patient and withholds composer actions from readers", async () => {
+  const { openDraft } = setup({
+    primaryEnvironmentId: PRIMARY,
+    mayRead: true,
+    projects: [project("clinic", PRIMARY)],
+    responses: {
+      "/api/med/patients/p-first": exampleHome("p-first", "99-00-00-03"),
+      "/api/med/patients/p-second": exampleHome("p-second", "99-00-00-04"),
+    },
+  });
+  await using screen = await render(inApp(<PatientHomePage patientId="p-first" />));
+  await screen.getByRole("button", { name: "Discuss case" }).click();
+  await page.getByRole("checkbox", { name: /LDL cholesterol/ }).click();
+  await screen.rerender(inApp(<PatientHomePage patientId="p-second" />));
+  await expect.element(screen.getByText("URN 99-00-00-04")).toBeVisible();
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: "Discuss case" }).click();
+  await expect.element(page.getByRole("button", { name: "Prepare draft" })).toBeDisabled();
+  await userEvent.keyboard("{Escape}");
+  state.mayChange = false;
+  await screen.rerender(inApp(<PatientHomePage patientId="p-first" />));
+  await expect.element(screen.getByText("URN 99-00-00-03")).toBeVisible();
+  for (const name of ["Discuss case", "Add results", "New chat"]) {
+    await expect.element(screen.getByRole("button", { name })).not.toBeInTheDocument();
+  }
+  expect(openDraft).not.toHaveBeenCalled();
+  expect(state.sent).toEqual([]);
+});
+
+async function phoneViewport() {
+  const width = window.innerWidth;
+  const height = window.innerHeight;
+  await page.viewport(390, 844);
+  return { [Symbol.asyncDispose]: () => page.viewport(width, height) };
+}
+
+it("keeps the full plan and its status readable at phone width", async () => {
+  await using _viewport = await phoneViewport();
+  const title = "Repeat lipid panel and check appointment";
+  setup({
+    primaryEnvironmentId: PRIMARY,
+    mayRead: true,
+    projects: [project("clinic", PRIMARY)],
+    responses: {
+      "/api/med/patients/p-phone": home("p-phone", "99-00-00-01", {
+        upcomingPlans: [{ ...CORRECTED.plans[0]!, patientId: "p-phone", title, due: "2000-01-03" }],
+      }),
+    },
+  });
+  await using screen = await render(inApp(<PatientHomePage patientId="p-phone" />));
+  const plans = screen.getByRole("list", { name: "Plans" });
+  await expect.element(plans.getByText(/Overdue/)).toBeVisible();
+  const name = plans.getByText(title, { exact: true }).element();
+  expect(name.scrollWidth).toBeLessThanOrEqual(name.clientWidth + 1);
+  expect(name.clientWidth).toBeGreaterThan(140);
+  expect(plans.element().scrollWidth).toBeLessThanOrEqual(plans.element().clientWidth + 1);
+  await expect.element(plans.getByRole("button")).toBeVisible();
+});
+
+it("shows the patient's full name alongside the URN before review at phone width", async () => {
+  await using _viewport = await phoneViewport();
+  const patient = {
+    ...home("p-wrap", "99-00-00-02").patient,
+    name: "Example Patient With A Long Name",
+  };
+  setup({
+    primaryEnvironmentId: PRIMARY,
+    mayRead: true,
+    responses: {
+      "/api/med/needs-you": {
+        inbox: [],
+        patients: [{ patient, draftLabs: 2, draftPlans: 1, notes: [WAITING] }],
+      },
+    },
+  });
+  await using screen = await render(inApp(<NeedsYouPage />));
+  const name = screen.getByRole("link", { name: patient.name, exact: true });
+  await expect.element(name).toBeVisible();
+  await expect.element(screen.getByText("URN 99-00-00-02")).toBeVisible();
+  expect(name.element().scrollWidth).toBeLessThanOrEqual(name.element().clientWidth + 1);
+  expect(name.element().clientWidth).toBeGreaterThan(140);
+  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
 });
