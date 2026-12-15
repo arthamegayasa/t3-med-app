@@ -434,7 +434,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("med remote acces
       });
       assert.strictEqual(change.status, 404);
       const verify = yield* server.remote("/api/med/notes/no-such-note/verify", {
-        body: { labIds: [], planIds: [] },
+        body: { labs: [], plans: [] },
         headers: browser,
       });
       assert.strictEqual(verify.status, 404);
@@ -865,17 +865,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("med remote acces
   it.effect("lets no remote link sign an agent in through MCP", () =>
     Effect.gen(function* () {
       const server = yield* startServer();
-      const link = yield* server.makeLink();
-      // What POST /oauth/mcp/decision does with a pairing code, at the two levels the link's
-      // scopes would cover. Either would mint a 30-day session that Turn off does not end.
+      // Check each approval path with a fresh link. A replay would fail for the wrong reason.
       for (const access of ["read-only", "approval-required"] as const) {
-        const refused = yield* server
-          .onServerClock(server.auth.consumeMcpApprovalCode(tokenOf(link.url), access))
-          .pipe(Effect.flip);
-        assert.strictEqual(refused._tag, "ServerAuthMcpApprovalCodeError");
+        for (const peerLink of [false, true]) {
+          const link = yield* server.makeLink();
+          const refused = yield* server
+            .onServerClock(server.auth.consumeMcpApprovalCode(tokenOf(link.url), access, peerLink))
+            .pipe(Effect.flip);
+          assert.strictEqual(refused._tag, "ServerAuthMcpApprovalCodeError");
+          assert.strictEqual((yield* server.pair(link.url)).answer.status, 401);
+        }
       }
-      // Offered there, the link is used up.
-      assert.strictEqual((yield* server.pair(link.url)).answer.status, 401);
 
       // Upstream's own code still approves an agent, so the refusal is the link's alone.
       const own = yield* server.local("/api/auth/pairing-token", {

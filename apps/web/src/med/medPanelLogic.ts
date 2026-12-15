@@ -237,7 +237,7 @@ export function changeLabel(lab: MedLab): string {
 }
 
 /** The result as it was written, with its unit when it has one. */
-export function valueLabel(lab: MedLab): string {
+export function valueLabel(lab: Pick<MedLab, "unit" | "valueText">): string {
   return lab.unit === "" ? lab.valueText : `${lab.valueText} ${lab.unit}`;
 }
 
@@ -325,6 +325,7 @@ export interface SurfaceAction {
   readonly shortcut: string;
   readonly available: boolean;
   readonly disabledReason: string;
+  readonly onPreload?: () => void;
   readonly onClick: () => void;
 }
 
@@ -332,6 +333,7 @@ export interface SurfaceAction {
 // key each takes here. Summary takes S, so the side chat moves to C.
 const KEPT_UPSTREAM_SURFACES: Readonly<Record<string, string | null>> = {
   "side-chat": "C",
+  subagents: "A",
 };
 
 /**

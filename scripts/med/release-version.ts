@@ -4,7 +4,7 @@
  * `--requested`, `--existing` and `--tags`; prints `version=`, `tag=` and `upstream=`, a step's
  * outputs.
  */
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off - A command-line entry point with no Effect runtime; a version starts with today's year and month.
+// oxlint-disable effecttsgo/global-date -- The CLI derives the version from the current year and month.
 import * as NodeProcess from "node:process";
 import * as NodeURL from "node:url";
 

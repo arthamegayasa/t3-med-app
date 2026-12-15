@@ -3,7 +3,7 @@
  * a tunnel points at, the `remote.port` the server saved in `t3med-desktop.json`. Without that
  * setting the port is found as upstream finds it. Nothing here listens beyond loopback.
  */
-// @effect-diagnostics nodeBuiltinImport:off - Read once per start, where upstream's seam provides no FileSystem.
+// oxlint-disable effecttsgo/node-builtin-import -- Read once per start, where upstream's seam provides no FileSystem.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
@@ -13,6 +13,24 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import type { DesktopIpc } from "../ipc/DesktopIpc.ts";
+import * as IpcChannels from "../ipc/channels.ts";
+
+// Saved settings are restricted on load. A renderer must not change those choices mid-session.
+const DISABLED_CHANNELS: ReadonlySet<string> = new Set([
+  IpcChannels.CHOOSE_CUSTOM_FRONTEND_CHANNEL,
+  IpcChannels.SET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL,
+  IpcChannels.SET_SERVER_EXPOSURE_MODE_CHANNEL,
+  IpcChannels.SET_TAILSCALE_SERVE_ENABLED_CHANNEL,
+  IpcChannels.SET_WSL_BACKEND_ENABLED_CHANNEL,
+  IpcChannels.SET_WSL_DISTRO_CHANNEL,
+  IpcChannels.SET_WSL_ONLY_CHANNEL,
+]);
+
+export const medDesktopIpc = (ipc: DesktopIpc["Service"]): DesktopIpc["Service"] => ({
+  ...ipc,
+  handle: (method) => (DISABLED_CHANNELS.has(method.channel) ? Effect.void : ipc.handle(method)),
+});
 
 // The hosts upstream's own scan asks about before it takes a port.
 const PROBE_HOSTS = ["127.0.0.1", "0.0.0.0", "::"] as const;

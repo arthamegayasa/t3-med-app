@@ -1,1 +1,3 @@
-export const DEFAULT_COMPOSER_PLACEHOLDER = "Ask or paste patient data";
+import { msg } from "gt-react";
+
+export const DEFAULT_COMPOSER_PLACEHOLDER = msg("Ask or paste patient data");

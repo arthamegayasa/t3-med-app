@@ -10,6 +10,7 @@ import {
   type MedLabRevision,
   type MedPatientDetails,
   type MedPatientEdit,
+  type MedNoteReview,
   type MedNoteRows,
   type MedPlan,
   type MedPlanChange,
@@ -94,7 +95,7 @@ export function labCorrectionOf(lab: MedLab, form: LabForm): FormOutcome<MedLabC
   if (valueText === "") return { problem: "Write the result as the sheet has it." };
   // The store's rule, said before it is sent: the two fields say one thing.
   const readings = writtenNumberReadings(valueText);
-  if (value === null && readings.length > 0) {
+  if (value === null && readings.length === 1) {
     return {
       problem: `${valueText} reads as ${readings.join(" or ")}. Enter the number used for comparison.`,
     };
@@ -174,20 +175,26 @@ export function draftPlanLabel(plan: MedDraftPlan, today: string): string {
 /** The drafts of a note as the page shows them: verifying confirms these and no others. */
 export function noteRowsOf(
   note: Pick<MedWaitingNote, "draftLabRows" | "draftPlanRows">,
-): MedNoteRows {
+): MedNoteReview {
+  const row = ({ id, reviewVersion }: { id: string; reviewVersion: string }) => ({
+    id,
+    reviewVersion,
+  });
   return {
-    labIds: note.draftLabRows.map((lab) => lab.id),
-    planIds: note.draftPlanRows.map((plan) => plan.id),
+    labs: note.draftLabRows.map(row),
+    plans: note.draftPlanRows.map(row),
   };
 }
 
 const counted = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
 
 /** `2 results and 1 plan`, or null for none of either. */
-export function rowsLabel(rows: MedNoteRows): string | null {
+export function rowsLabel(rows: MedNoteRows | MedNoteReview): string | null {
+  const labs = "labs" in rows ? rows.labs.length : rows.labIds.length;
+  const plans = "plans" in rows ? rows.plans.length : rows.planIds.length;
   const parts = [
-    ...(rows.labIds.length === 0 ? [] : [counted(rows.labIds.length, "result")]),
-    ...(rows.planIds.length === 0 ? [] : [counted(rows.planIds.length, "plan")]),
+    ...(labs === 0 ? [] : [counted(labs, "result")]),
+    ...(plans === 0 ? [] : [counted(plans, "plan")]),
   ];
   return parts.length === 0 ? null : parts.join(" and ");
 }

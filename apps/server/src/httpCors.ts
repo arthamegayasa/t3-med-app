@@ -7,9 +7,13 @@ export const browserApiCorsAllowedHeaders = [
   "b3",
   "traceparent",
   "content-type",
+  "content-encoding",
   "dpop",
+  "if-none-match",
+  "if-modified-since",
   ORCHESTRATION_PROTOCOL_HEADER,
 ] as const;
+export const browserApiCorsExposedHeaders = ["etag"] as const;
 
 // T3 Med: its desktop window loads from its own scheme (scripts/lib/med-identity.ts).
 export const DESKTOP_RENDERER_ORIGINS = [

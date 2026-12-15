@@ -3,6 +3,9 @@
  * upstream file asks once. With `T3MED` off every function returns upstream's own list. The ids
  * are upstream's: one it renames stops matching and its control comes back (`medHidden.test.ts`).
  */
+import type { ServerProviderVersionAdvisory } from "@t3tools/contracts";
+import { mFallback } from "gt-react";
+import type { SettingsSearchItem } from "../components/settings/settingsSearch";
 import { T3MED } from "./t3med";
 
 /** Where a hidden page sends the doctor instead. */
@@ -18,6 +21,8 @@ const HIDDEN_SETTINGS_PATHS: ReadonlySet<string> = new Set([
   "/settings/projects",
   "/settings/source-control",
   "/settings/worktrees",
+  "/settings/tools",
+  "/settings/secrets",
   "/settings/connections",
   // Prompts that run by themselves, and a machine's processes, logs and telemetry export.
   "/settings/scheduled-tasks",
@@ -28,9 +33,14 @@ const HIDDEN_SETTINGS_PATHS: ReadonlySet<string> = new Set([
 const HIDDEN_SETTINGS_SEARCH_ONLY: ReadonlySet<string> = new Set([
   "project-defaults",
   "speech-project-dictionary",
-  // Its row is left out where `SettingsPanels.tsx` would render it.
+  // Entire controls omitted in SettingsPanels, including any machine maintenance notices.
   "cli-command",
+  "navigation-entries",
+  "storage-artifacts",
+  "storage-delete-now",
   // Sharing & access: their rows are left out where `ConnectionsSettings.tsx` would render them.
+  "mcp-url",
+  "preview-tunnel",
   "network-access",
   "tailscale-https",
   "t3-connect",
@@ -38,16 +48,20 @@ const HIDDEN_SETTINGS_SEARCH_ONLY: ReadonlySet<string> = new Set([
   "hold-webhooks-while-offline",
   "publish-agent-activity",
   "environment-icon",
-  // Maintenance: found under a section that is hidden by its own id.
-  "storage-delete-now",
+  // Hosted speech playback can send the text of a patient chat to another service.
+  "read-aloud",
 ]);
 
 // Single rows and sections of pages that stay, by the anchor id upstream's search gives them.
 const HIDDEN_SETTINGS_TARGETS: ReadonlySet<string> = new Set([
   // General
+  "language",
+  "terminal-close-confirmation",
   "project-grouping",
   "project-order",
   // Appearance
+  "html-preview-width",
+  "sidebar-row-layout",
   "composer-context",
   // The thread details card is not drawn (`MedThreadDetailsPanel.tsx`).
   "thread-details-items",
@@ -63,17 +77,17 @@ const HIDDEN_SETTINGS_TARGETS: ReadonlySet<string> = new Set([
   // Labs
   "boring-sidebar",
   "boring-sidebar-multiline",
-  "linked-environments-beta",
+  "workflows-beta",
+  "workflow-skipped-runs",
+  "mcp-gateway-beta",
+  "agent-feedback",
   "simlock-hosts",
   "worktree-fast-checkout",
   // Beta (upstream's Labs): a guest link shows a patient chat to someone outside
   "guest-links",
-  // Maintenance: only Keep awake and Continue threads after restarts stay
+  // Maintenance: provider checks, Keep awake and Continue threads after restarts stay
   "git-fetch-interval",
-  "provider-update-checks",
   "background-activity",
-  "storage-artifacts",
-  "storage-cleanup",
   "storage-worktrees",
   "diagnostics-section",
   "diagnostics",
@@ -140,14 +154,9 @@ const withoutHiddenWords = (terms: string): string =>
  * Settings search, in Settings and in the command palette, without what is hidden. A row that
  * stays is no longer found by a word for something hidden: `diff` finds nothing.
  */
-export function patientSettingsSearchItems<
-  Item extends {
-    readonly id: string;
-    readonly to: string;
-    readonly targetId?: string;
-    readonly searchTerms?: ReadonlyArray<string>;
-  },
->(items: ReadonlyArray<Item>): ReadonlyArray<Item> {
+export function patientSettingsSearchItems(
+  items: ReadonlyArray<SettingsSearchItem>,
+): ReadonlyArray<SettingsSearchItem> {
   if (!T3MED) return items;
   return items
     .filter(
@@ -163,7 +172,11 @@ export function patientSettingsSearchItems<
     )
     .map((item) => {
       if (item.searchTerms === undefined) return item;
-      const searchTerms = item.searchTerms.map(withoutHiddenWords);
+      const searchTerms = item.searchTerms.map((term) => {
+        const source = mFallback(term);
+        const filtered = withoutHiddenWords(source);
+        return filtered === source ? term : filtered;
+      });
       return searchTerms.every((terms, index) => terms === item.searchTerms?.[index])
         ? item
         : { ...item, searchTerms };
@@ -171,7 +184,7 @@ export function patientSettingsSearchItems<
 }
 
 // Pages outside Settings that are about code.
-const HIDDEN_PAGE_PATHS: ReadonlyArray<string> = ["/pull-requests"];
+const HIDDEN_PAGE_PATHS: ReadonlyArray<string> = ["/pull-requests", "/issues", "/workflows"];
 
 /**
  * Where a hidden page opened by its URL goes instead, or null for a page that stays. A hidden
@@ -208,6 +221,8 @@ const HIDDEN_KEYBINDING_COMMANDS: ReadonlySet<string> = new Set([
 /** Whether a shortcut command belongs to a hidden control, so its keys must do nothing. */
 export const hidesKeybindingCommand = (command: string): boolean =>
   T3MED &&
+  // The built-in PDF and Markdown viewers share this command with the hidden browser.
+  command !== "preview.find" &&
   (HIDDEN_KEYBINDING_COMMANDS.has(command) ||
     HIDDEN_KEYBINDING_PREFIXES.some((prefix) => command.startsWith(prefix)));
 
@@ -233,8 +248,10 @@ export const patientKeybindingCommands = <Command extends string>(
 // Rows of the thread and draft menus that are about a project, a branch or a folder.
 const HIDDEN_MENU_ITEMS: ReadonlySet<string> = new Set([
   "new-thread-on-branch",
-  "filter-by-project",
   "turn-into-project",
+  "continue-elsewhere",
+  "share-guest",
+  "move-workspace",
   "project-settings",
   "copy-path",
   "copy-branch",
@@ -263,6 +280,11 @@ export function patientMenuItems<Item extends MenuItemLike>(
 
 // Command palette actions for projects, files, pull requests and upstream's own support flows.
 const HIDDEN_PALETTE_ACTIONS: ReadonlySet<string> = new Set([
+  "action:custom-frontend",
+  "action:restore-bundled-frontend",
+  "action:use-custom-frontend",
+  "action:issues",
+  "action:workflows",
   "action:new-thread-in",
   "action:new-thread-without-project",
   "action:triage",
@@ -305,16 +327,12 @@ export function patientPaletteActions<
   });
 }
 
-/**
- * A provider card's version notice. An update is never offered, so a notice that only says a
- * newer CLI exists is left out; one that warns the installed CLI is not supported is shown.
- */
-export const showsVersionNotice = (warnsOfCompatibility: boolean): boolean =>
-  !T3MED || warnsOfCompatibility;
-
-/** Whether the card's update button is off: as for a read-only session, and always here. */
-export const readOnlyOrPatient = (readOnly: boolean | undefined): boolean =>
-  T3MED || readOnly === true;
+/** The server offers a managed installer without a shell command. CLI updates stay manual. */
+export const canRunProviderUpdate = (
+  readOnly: boolean,
+  advisory: Pick<ServerProviderVersionAdvisory, "canUpdate" | "updateCommand"> | undefined,
+): boolean =>
+  !readOnly && (!T3MED || (advisory?.canUpdate === true && advisory.updateCommand === null));
 
 const NO_PALETTE_PROJECTS: ReadonlyArray<never> = [];
 
@@ -349,7 +367,8 @@ const NO_PROJECT_NAMES: ReadonlyMap<string, string> = new Map();
 const PATIENT_WORDING: Readonly<Record<string, string>> = {
   "Search commands, projects, and threads...": "Search commands and threads...",
   "No matching commands, projects, or threads.": "No matching commands or threads.",
-  "Pull Request: Copy Link or Thread": "Thread: Copy Link",
+  "Preview: Find on Page": "Find in Document",
+  "Copy Link: Right Panel or Thread": "Thread: Copy Link",
   "Default model for new threads, selected automatically. Projects can override it.":
     "Default model for new threads, selected automatically.",
   "Default model for new threads. Projects can override it.": "Default model for new threads.",
@@ -385,6 +404,8 @@ const PATIENT_WORDING: Readonly<Record<string, string>> = {
 
 // A row whose description upstream writes as markup, by the row's anchor id.
 const PATIENT_ROW_TEXT: Readonly<Record<string, string>> = {
+  "thread-groups":
+    "Keep related threads together in the sidebar. Agents can read and change groups. Turning this off hides groups without removing them.",
   "working-shelf":
     "Fold working and monitoring threads into a Working section. They return to the top of the inbox when they need you.",
 };
@@ -404,23 +425,27 @@ export function patientSettingText<Text>(id: string | undefined, upstream: Text)
 // Conditions that are never true here: no terminal and no browser preview can take the focus.
 const NEVER_TRUE_CONDITIONS: ReadonlySet<string> = new Set([
   "!terminalFocus",
-  "!previewFocus",
   "!terminalOpen",
   "!previewOpen",
 ]);
 
 /**
- * A shortcut's condition as Settings > Keybindings labels it, without the parts that only say
- * "not in the terminal" or "not in the browser". The rule itself is unchanged. An expression
- * that is not a plain list of `&&` terms is shown as it is.
+ * In upstream's shortcuts previewFocus covers the entire right panel, including medical
+ * documents. Label it accurately. The rule and the editable expression stay unchanged.
+ * Remove only the leading terminal guard in a grouped default, preserving disjunctions.
  */
 export function patientWhenLabel(expression: string): string {
-  if (!T3MED || /[()|]/.test(expression)) return expression;
-  return expression
-    .split("&&")
-    .map((term) => term.trim())
-    .filter((term) => !NEVER_TRUE_CONDITIONS.has(term))
-    .join(" && ");
+  if (!T3MED) return expression;
+  const label = /[()|]/.test(expression)
+    ? expression.replace(/^(\(?)!terminalFocus && (?=\(|!previewFocus\b)/, "$1")
+    : expression
+        .split("&&")
+        .map((term) => term.trim())
+        .filter((term) => !NEVER_TRUE_CONDITIONS.has(term))
+        .join(" && ");
+  return label
+    .replaceAll(/!previewFocus\b/g, "Outside the right panel")
+    .replaceAll(/\bpreviewFocus\b/g, "Right panel focused");
 }
 
 // Provider commands a patient chat offers: only the two that manage the conversation itself.

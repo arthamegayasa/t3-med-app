@@ -101,18 +101,16 @@ const noteResult = (note: PatientStore.Note) => ({
   date: note.date,
   kind: note.kind,
   summary: note.summary,
-  needsYou: note.needsYou,
+  needsYou: note.needsYouHandledAt === null ? note.needsYou : "",
 });
 
-// What waits for the doctor: a question marked as handled is not asked of them again.
 const waitingNote = (note: PatientStore.WaitingNote) => ({
   ...noteResult(note),
-  needsYou: note.needsYouHandledAt === null ? note.needsYou : "",
   draftLabs: note.draftLabs,
   draftPlans: note.draftPlans,
 });
 
-// Each handler makes one store call: a thread is linked, and a message filed, in one transaction.
+// Linking and filing use one transaction. Review references use only the rows in the reply.
 const handlers = {
   patient_find: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
@@ -144,7 +142,7 @@ const handlers = {
     Effect.gen(function* () {
       const store = yield* PatientStore.PatientStore;
       return yield* store
-        .updatePatient(patientId, fields)
+        .updatePatient(patientId, fields, yield* callingThread)
         .pipe(
           Effect.map(patientDetails),
           Effect.catchTags({ PatientUrnTakenError: urnTaken }),
@@ -166,6 +164,7 @@ const handlers = {
       return {
         noteId: filed.note.id,
         patientId: filed.note.patientId,
+        reviewRef: yield* store.threadReviewRef(filed.note, filed),
         labs: filed.labs.map(labResult),
         plans: filed.plans.map(planResult),
       };
@@ -174,13 +173,20 @@ const handlers = {
   patient_record: McpToolAccess.readsAsCaller((input) =>
     Effect.gen(function* () {
       const store = yield* PatientStore.PatientStore;
+      const threadId = yield* callingThread;
       const record = yield* store.getPatientRecord(input).pipe(Effect.mapError(refused));
+      const ownNote =
+        input.test === undefined
+          ? record.notes.find((note) => note.threadId === threadId)
+          : undefined;
+      const reviewRef = ownNote ? yield* store.threadReviewRef(ownNote, record) : null;
       return {
         patient: patientDetails(record.patient),
         labs: record.labs.map(labResult),
         plans: record.plans.map(planResult),
         notes: record.notes.map((note) => ({
           ...noteResult(note),
+          reviewRef: note === ownNote ? reviewRef : null,
           files: note.files.map(({ name, path }) => ({ name, path })),
         })),
       };
@@ -214,11 +220,11 @@ const handlers = {
       };
     }),
   ),
-  patient_verify: McpToolAccess.actsAsCaller(() =>
+  patient_verify: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const store = yield* PatientStore.PatientStore;
       return yield* store
-        .verifyThreadNote({ threadId: yield* callingThread })
+        .verifyThreadNote({ threadId: yield* callingThread, reviewRef: input.reviewRef })
         .pipe(Effect.mapError(refused));
     }),
   ),

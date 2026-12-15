@@ -46,12 +46,17 @@ interface Stamp {
 
 // `ifUpdatedAt` is sent by an undo: the plan as the undone change left it, or nothing is done.
 const setVerified =
-  (planId: string, verified: boolean, ifUpdatedAt?: string): MedSend<Stamp> =>
+  (
+    planId: string,
+    verified: boolean,
+    reviewVersion: string,
+    ifUpdatedAt?: string,
+  ): MedSend<Stamp & { readonly reviewVersion: string }> =>
   (client) =>
     client.patients.setPlanVerified({
       headers: {},
       params: { planId },
-      payload: { verified, ...(ifUpdatedAt === undefined ? {} : { ifUpdatedAt }) },
+      payload: { verified, reviewVersion, ...(ifUpdatedAt === undefined ? {} : { ifUpdatedAt }) },
     });
 
 export const setPlanRemoved =
@@ -187,22 +192,22 @@ export function PlanRowActions({ plan }: { readonly plan: MedPlan }) {
   const run: Record<PlanAction, () => void> = {
     verify: () =>
       void actOnMed({
-        send: setVerified(id, true),
+        send: setVerified(id, true, plan.reviewVersion),
         done: `Verified ${title}`,
         failed: "Could not verify this plan",
-        undo: ({ updatedAt }) => ({
-          send: setVerified(id, false, updatedAt),
+        undo: ({ updatedAt, reviewVersion }) => ({
+          send: setVerified(id, false, reviewVersion, updatedAt),
           done: `${title} is a draft again`,
           failed: "Could not return it to draft",
         }),
       }),
     unverify: () =>
       void actOnMed({
-        send: setVerified(id, false),
+        send: setVerified(id, false, plan.reviewVersion),
         done: `${title} is a draft again`,
         failed: "Could not return it to draft",
-        undo: ({ updatedAt }) => ({
-          send: setVerified(id, true, updatedAt),
+        undo: ({ updatedAt, reviewVersion }) => ({
+          send: setVerified(id, true, reviewVersion, updatedAt),
           done: `Verified ${title}`,
           failed: "Could not verify this plan",
         }),

@@ -35,6 +35,8 @@ const lab = (fields: Partial<MedLab> & Pick<MedLab, "id" | "collected">): MedLab
   changeUnit: null,
   notCompared: null,
   noteId: "note-1",
+  reviewVersion: fields.id,
+  lab: "",
   revisions: [],
   ...fields,
 });
@@ -379,6 +381,8 @@ const plan = (
   doneOn: string | null = null,
 ): MedPlan => ({
   id,
+  noteId: "note-1",
+  reviewVersion: id,
   patientId: "p1",
   title: id,
   due,

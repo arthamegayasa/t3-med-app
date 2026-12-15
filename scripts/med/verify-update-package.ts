@@ -4,7 +4,7 @@
  * inside its `app.asar`, and the staged `package.json` electron-builder made the installer
  * from, which is not in the package.
  */
-// @effect-diagnostics nodeBuiltinImport:off - A command-line entry point with no Effect runtime.
+// oxlint-disable effecttsgo/node-builtin-import -- A command-line entry point with no Effect runtime.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

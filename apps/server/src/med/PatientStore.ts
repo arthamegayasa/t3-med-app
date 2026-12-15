@@ -4,9 +4,11 @@
  */
 import { urnKey, writtenNumberReadings } from "@t3tools/contracts/med";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Base64Url from "effect/encoding/Base64Url";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
@@ -121,6 +123,7 @@ export interface LabRevision {
 
 export interface Lab {
   readonly id: string;
+  readonly reviewVersion: string;
   readonly patientId: string | null;
   readonly labTestId: string;
   readonly testId: string | null;
@@ -154,6 +157,25 @@ export interface Lab {
   readonly createdAt: string;
   readonly updatedAt: string;
 }
+
+/** A reading on the patient page, without revisions or a computed baseline. */
+type VerifiedLab = Pick<
+  Lab,
+  | "id"
+  | "reviewVersion"
+  | "labTestId"
+  | "testId"
+  | "testName"
+  | "testAsWritten"
+  | "value"
+  | "valueText"
+  | "unit"
+  | "referenceRange"
+  | "flag"
+  | "collected"
+  | "lab"
+  | "sourceNoteId"
+> & { readonly status: "verified"; readonly patientId: string };
 
 export interface LabResultInput {
   readonly testAsWritten: string;
@@ -210,6 +232,7 @@ export interface ThreadNoteInput {
 
 export interface Plan {
   readonly id: string;
+  readonly reviewVersion: string;
   readonly patientId: string | null;
   readonly title: string;
   readonly due: string;
@@ -234,12 +257,17 @@ export interface Verified {
   /** The rows this call verified: what its undo returns to draft. */
   readonly labIds: ReadonlyArray<string>;
   readonly planIds: ReadonlyArray<string>;
+  readonly reviewed: NoteReview;
 }
 
-/** The rows of one note that a verification names: those the doctor was shown. */
-export interface NoteRows {
-  readonly labIds: ReadonlyArray<string>;
-  readonly planIds: ReadonlyArray<string>;
+interface ReviewedRow {
+  readonly id: string;
+  readonly reviewVersion: string;
+}
+
+interface NoteReview {
+  readonly labs: ReadonlyArray<ReviewedRow>;
+  readonly plans: ReadonlyArray<ReviewedRow>;
 }
 
 /** A note with something for the doctor: no patient, a waiting question, or drafts filed from it. */
@@ -331,6 +359,24 @@ export class ThreadNotLinkedError extends Schema.TaggedError<ThreadNotLinkedErro
   }
 }
 
+class PatientIdentityMismatchError extends Schema.TaggedError<PatientIdentityMismatchError>()(
+  "PatientIdentityMismatchError",
+  {},
+) {
+  override get message(): string {
+    return "The name does not match the patient or a known spelling for this URN. The thread link is unchanged. File this message to the Inbox with patientId 'inbox' and describe the conflict in needsYou.";
+  }
+}
+
+class ThreadReviewRequiredError extends Schema.TaggedError<ThreadReviewRequiredError>()(
+  "ThreadReviewRequiredError",
+  {},
+) {
+  override get message(): string {
+    return "Missing or outdated reviewRef. Nothing was verified. Read patient_record without a test filter, show this thread's current drafts to the doctor, and use the note's reviewRef only after fresh confirmation.";
+  }
+}
+
 export class ThreadHasNoPatientError extends Schema.TaggedError<ThreadHasNoPatientError>()(
   "ThreadHasNoPatientError",
   { before: Schema.Literals(["verifying", "returning its note"]) },
@@ -375,7 +421,7 @@ export class NoLabCorrectionError extends Schema.TaggedError<NoLabCorrectionErro
   }
 }
 
-/** An undo arrived after someone else changed the row it would have put back. */
+/** A review or undo arrived after someone else changed the row. */
 export class RowChangedError extends Schema.TaggedError<RowChangedError>()("RowChangedError", {
   row: Schema.Literals(["lab", "plan"]),
   id: Schema.String,
@@ -552,6 +598,16 @@ const checkLabResult = Effect.fnUntraced(function* (
   if (value === null ? written === null : !Number.isFinite(value)) {
     return yield* new InvalidLabValueError({ field: `${field}value` });
   }
+  if (written !== null) {
+    const readings = writtenNumberReadings(written);
+    // A sheet may leave two readings possible. Keep it as text until the doctor resolves it.
+    if (value === null && readings.length === 1) {
+      return yield* new LabValueMismatchError({ reason: "text_is_a_number" });
+    }
+    if (value !== null && !readings.includes(value)) {
+      return yield* new LabValueMismatchError({ reason: "text_is_not_the_number" });
+    }
+  }
   return {
     test_as_written: tidy(result.testAsWritten),
     value,
@@ -695,8 +751,8 @@ export class PatientStore extends Context.Service<
       BlankFieldError | PatientStoreError
     >;
     /**
-     * `findPatient` for an agent's thread. A URN that matches is evidence of whom the thread is
-     * about, so it links the thread to that patient; a name never links. `linked` is the patient
+     * `findPatient` for an agent's thread. A matching URN links the thread unless a supplied
+     * name conflicts with the known spellings. A name alone never links. `linked` is the patient
      * the thread is linked to once the call is done; with no URN and no name it is all that is read.
      */
     readonly findPatientFromThread: (query: {
@@ -710,7 +766,7 @@ export class PatientStore extends Context.Service<
         readonly relinkedFrom: RelinkedFrom;
         readonly linked: Option.Option<Patient>;
       },
-      BlankFieldError | PatientStoreError
+      BlankFieldError | PatientIdentityMismatchError | PatientStoreError
     >;
     readonly getPatient: (
       patientId: string,
@@ -745,6 +801,7 @@ export class PatientStore extends Context.Service<
         readonly threads: ReadonlyArray<LinkedThread>;
         readonly draftLabs: number;
         readonly draftPlans: number;
+        readonly verifiedLabs: ReadonlyArray<VerifiedLab>;
         readonly upcomingPlans: ReadonlyArray<Plan>;
       },
       PatientNotFoundError | PatientStoreError
@@ -766,7 +823,7 @@ export class PatientStore extends Context.Service<
       { readonly patient: Patient; readonly relinkedFrom: RelinkedFrom },
       PatientUrnTakenError | InputError | PatientStoreError
     >;
-    /** A new name keeps the old one as a spelling. */
+    /** A new name keeps the old one as a spelling. Agents may edit only the linked patient. */
     readonly updatePatient: (
       patientId: string,
       fields: {
@@ -786,9 +843,14 @@ export class PatientStore extends Context.Service<
         readonly removeSpellings?: ReadonlyArray<string> | undefined;
         readonly addSpellings?: ReadonlyArray<string> | undefined;
       },
+      threadId?: string,
     ) => Effect.Effect<
       Patient,
-      PatientNotFoundError | PatientUrnTakenError | InputError | PatientStoreError
+      | PatientNotFoundError
+      | PatientUrnTakenError
+      | ThreadNotLinkedError
+      | InputError
+      | PatientStoreError
     >;
     readonly addPatientSpelling: (
       patientId: string,
@@ -808,7 +870,7 @@ export class PatientStore extends Context.Service<
       readonly patientId: string | null;
       readonly sourceNoteId: string;
       readonly results: ReadonlyArray<LabResultInput>;
-    }) => Effect.Effect<ReadonlyArray<Lab>, FilingError>;
+    }) => Effect.Effect<ReadonlyArray<Lab>, FilingError | LabValueMismatchError>;
     /** Oldest collected first. */
     readonly listLabs: (
       filter: RowOwner & { readonly sourceNoteId?: string | undefined },
@@ -900,13 +962,19 @@ export class PatientStore extends Context.Service<
      */
     readonly verifyNote: (
       noteId: string,
-      only?: NoteRows,
-    ) => Effect.Effect<Verified, NoteNotFoundError | NoteInInboxError | PatientStoreError>;
+      only?: NoteReview,
+    ) => Effect.Effect<
+      Verified,
+      NoteNotFoundError | NoteInInboxError | RowChangedError | PatientStoreError
+    >;
     /** Undoes `verifyNote`: the rows named, of this note, are drafts again. */
     readonly returnNoteRowsToDraft: (
       noteId: string,
-      rows: NoteRows,
-    ) => Effect.Effect<void, NoteNotFoundError | PatientStoreError>;
+      rows: NoteReview,
+    ) => Effect.Effect<
+      Pick<Verified, "labIds" | "planIds">,
+      NoteNotFoundError | RowChangedError | PatientStoreError
+    >;
     /**
      * Marks what a note asks the doctor as dealt with, or as waiting again. The text stays;
      * a handled question no longer puts the note on Needs you.
@@ -923,12 +991,20 @@ export class PatientStore extends Context.Service<
       },
       PatientNotFoundError | PatientStoreError
     >;
+    /** Binds a chat review to exactly the drafts shown for this note, without a second read. */
+    readonly threadReviewRef: (
+      note: Note,
+      shown: { readonly labs: ReadonlyArray<Lab>; readonly plans: ReadonlyArray<Plan> },
+    ) => Effect.Effect<string | null>;
     /** `verifyNote` for the note a thread has for the patient it is linked to, and no other. */
     readonly verifyThreadNote: (input: {
       readonly threadId: string;
+      readonly reviewRef: string | null | undefined;
     }) => Effect.Effect<
       Verified,
       | ThreadHasNoPatientError
+      | ThreadReviewRequiredError
+      | RowChangedError
       | ThreadNoteNotFoundError
       | NoteNotFoundError
       | NoteInInboxError
@@ -952,7 +1028,11 @@ export class PatientStore extends Context.Service<
         readonly plans: ReadonlyArray<Plan>;
         readonly files: ReadonlyArray<NoteFile>;
       },
-      ThreadNotLinkedError | PatientNotFoundError | InputError | PatientStoreError
+      | ThreadNotLinkedError
+      | PatientNotFoundError
+      | LabValueMismatchError
+      | InputError
+      | PatientStoreError
     >;
     /**
      * Changes what one filed result says. The row is a draft again, its earlier values are kept
@@ -1013,18 +1093,20 @@ export class PatientStore extends Context.Service<
     readonly setLabVerified: (input: {
       readonly labId: string;
       readonly verified: boolean;
+      readonly reviewVersion: string;
       readonly ifUpdatedAt?: string | undefined;
     }) => Effect.Effect<
-      RowStamp,
+      RowStamp & { readonly reviewVersion: string },
       LabNotFoundError | NoteInInboxError | RowChangedError | PatientStoreError
     >;
     /** `setLabVerified` for a plan. One that is done or cancelled is left as it is. */
     readonly setPlanVerified: (input: {
       readonly planId: string;
       readonly verified: boolean;
+      readonly reviewVersion: string;
       readonly ifUpdatedAt?: string | undefined;
     }) => Effect.Effect<
-      RowStamp,
+      RowStamp & { readonly reviewVersion: string },
       PlanNotFoundError | NoteInInboxError | RowChangedError | PatientStoreError
     >;
     /**
@@ -1101,6 +1183,7 @@ export class PatientStore extends Context.Service<
 const make = Effect.gen(function* () {
   const sql = yield* MedDatabase.MedDatabase;
   const random = yield* SecureRandom.SecureRandom;
+  const digest = yield* Digest.Digest;
 
   const now = DateTime.now.pipe(Effect.map(DateTime.formatIso));
   // The laptop's calendar day: UTC's is still yesterday's until 08:00 in Bali.
@@ -1200,14 +1283,9 @@ const make = Effect.gen(function* () {
     also_written_as AS "alsoWrittenAs"
   `;
 
-  const selectLabs = Effect.fn("PatientStore.selectLabs")(function* (
-    where: Fragment,
-    /** The removed rows instead of the live ones: for the list that puts them back. */
-    removed = false,
-  ) {
-    const rows = yield* sql<LabRow>`
-    SELECT
+  const labReadingColumns = sql`
       l.id AS "id",
+      l.review_version AS "reviewVersion",
       l.patient_id AS "patientId",
       l.lab_test_id AS "labTestId",
       t.test_id AS "testId",
@@ -1220,12 +1298,22 @@ const make = Effect.gen(function* () {
       l.flag AS "flag",
       l.collected AS "collected",
       l.status AS "status",
+      l.lab AS "lab",
+      l.source_note_id AS "sourceNoteId"
+  `;
+
+  const selectLabs = Effect.fn("PatientStore.selectLabs")(function* (
+    where: Fragment,
+    /** The removed rows instead of the live ones: for the list that puts them back. */
+    removed = false,
+  ) {
+    const rows = yield* sql<LabRow>`
+    SELECT
+      ${labReadingColumns},
       l.is_baseline AS "isBaseline",
       l.value_in_baseline_unit AS "valueInBaselineUnit",
       l.change_from_baseline AS "changeFromBaseline",
       l.change_percent AS "changePercent",
-      l.lab AS "lab",
-      l.source_note_id AS "sourceNoteId",
       l.created_at AS "createdAt",
       l.updated_at AS "updatedAt",
       b.value AS "baselineValue",
@@ -1270,6 +1358,7 @@ const make = Effect.gen(function* () {
 
   const planColumns = sql`
     pl.id AS "id",
+    pl.review_version AS "reviewVersion",
     pl.patient_id AS "patientId",
     pl.title AS "title",
     pl.due AS "due",
@@ -1857,6 +1946,7 @@ const make = Effect.gen(function* () {
 
   interface StoredLab {
     readonly id: string;
+    readonly reviewVersion: string;
     readonly patientId: string | null;
     readonly labTestId: string;
     readonly testAsWritten: string;
@@ -1877,6 +1967,7 @@ const make = Effect.gen(function* () {
     const rows = yield* sql<StoredLab>`
       SELECT
         id AS "id",
+        review_version AS "reviewVersion",
         patient_id AS "patientId",
         lab_test_id AS "labTestId",
         test_as_written AS "testAsWritten",
@@ -1906,12 +1997,14 @@ const make = Effect.gen(function* () {
     const rows = yield* sql<
       Pick<Plan, "id" | "patientId" | "title" | "due" | "status" | "doneOn" | "sourceNoteId"> & {
         readonly reopensAs: "draft" | "planned" | null;
+        readonly reviewVersion: string;
         readonly removedAt: string | null;
         readonly updatedAt: string;
       }
     >`
       SELECT
         id AS "id",
+        review_version AS "reviewVersion",
         patient_id AS "patientId",
         title AS "title",
         due AS "due",
@@ -1983,54 +2076,134 @@ const make = Effect.gen(function* () {
     return patients.length > 0;
   });
 
+  const requireReview = (row: "lab" | "plan", stored: ReviewedRow, expected: string | undefined) =>
+    stored.reviewVersion === expected
+      ? Effect.void
+      : Effect.fail(new RowChangedError({ row, id: stored.id }));
+
+  // Check and write in the caller's transaction. Rows already confirmed by a separate action
+  // do not belong to this undo.
+  const changeReview = Effect.fn("PatientStore.changeReview")(function* (
+    row: "lab" | "plan",
+    noteId: string,
+    at: string,
+    verify: boolean,
+    shown: ReadonlyArray<ReviewedRow> | "all",
+  ) {
+    if (shown.length === 0) return [];
+    const table = sql(row === "lab" ? "labs" : "plans");
+    const confirmed = row === "lab" ? "verified" : "planned";
+    const eligible = sql`
+      source_note_id = ${noteId} AND removed_at IS NULL
+      AND status = ${verify ? "draft" : confirmed}
+    `;
+    const selected = shown === "all" ? sql`1 = 1` : sql`id IN ${sql.in(shown.map(({ id }) => id))}`;
+    if (shown !== "all") {
+      const versions = new Map(shown.map(({ id, reviewVersion }) => [id, reviewVersion]));
+      const current = yield* sql<ReviewedRow>`
+        SELECT id, review_version AS "reviewVersion" FROM ${table}
+        WHERE ${eligible} AND ${selected}
+      `.pipe(failedIn("changeReview:read"));
+      for (const stored of current) yield* requireReview(row, stored, versions.get(stored.id));
+    }
+    const changed = yield* sql<{ readonly id: string }>`
+      UPDATE ${table} SET status = ${verify ? confirmed : "draft"}, updated_at = ${at}
+      WHERE ${eligible} AND ${selected}
+      RETURNING id
+    `.pipe(failedIn("changeReview:update"));
+    if (changed.length === 0) return [];
+    // SQLite RETURNING precedes AFTER triggers, so read back the versions for Undo.
+    return yield* sql<ReviewedRow>`
+      SELECT id, review_version AS "reviewVersion" FROM ${table}
+      WHERE id IN ${sql.in(changed.map(({ id }) => id))} ORDER BY id ASC
+    `.pipe(failedIn("changeReview:versions"));
+  });
+
+  // A filing can repeat a row or show it in a different order than the record.
+  // Bind the exact draft set using the per-row versions that also protect browser reviews.
+  const reviewRef = (
+    note: Pick<Note, "id" | "patientId" | "threadId">,
+    shown: NoteReview,
+  ): Effect.Effect<string | null> => {
+    if (
+      note.patientId === null ||
+      note.threadId === null ||
+      shown.labs.length + shown.plans.length === 0
+    ) {
+      return Effect.succeed(null);
+    }
+    const versions = (rows: ReadonlyArray<ReviewedRow>) =>
+      [...new Set(rows.map(({ id, reviewVersion }) => `${id}:${reviewVersion}`))].toSorted();
+    const data = JSON.stringify([
+      note.threadId,
+      note.patientId,
+      note.id,
+      versions(shown.labs),
+      versions(shown.plans),
+    ]);
+    return digest
+      .digest(Digest.sha256, new TextEncoder().encode(data))
+      .pipe(Effect.map(Base64Url.encode));
+  };
+
   const verify = Effect.fn("PatientStore.verify")(function* (
     noteId: string,
     at: string,
-    only?: NoteRows,
+    only?: NoteReview,
   ) {
     const { patientId } = yield* readNote(noteId);
     if (patientId === null) return yield* new NoteInInboxError({ noteId });
-    // `IN ()` is no SQL, and a list that names no row verifies none.
-    const named = (ids: ReadonlyArray<string> | undefined) =>
-      ids === undefined ? sql`1 = 1` : ids.length === 0 ? sql`1 = 0` : sql`id IN ${sql.in(ids)}`;
-    const labs = yield* sql<{ readonly id: string }>`
-      UPDATE labs SET status = 'verified', updated_at = ${at}
-      WHERE source_note_id = ${noteId} AND status = 'draft' AND removed_at IS NULL
-        AND ${named(only?.labIds)}
-      RETURNING id AS "id"
-    `.pipe(failedIn("verifyNote:updateLabs"));
-    const plans = yield* sql<{ readonly id: string }>`
-      UPDATE plans SET status = 'planned', updated_at = ${at}
-      WHERE source_note_id = ${noteId} AND status = 'draft' AND removed_at IS NULL
-        AND ${named(only?.planIds)}
-      RETURNING id AS "id"
-    `.pipe(failedIn("verifyNote:updatePlans"));
-    const patientActivated = yield* activatePatient(patientId, at);
+    const labs = yield* changeReview(
+      "lab",
+      noteId,
+      at,
+      true,
+      only === undefined ? "all" : only.labs,
+    );
+    const plans = yield* changeReview(
+      "plan",
+      noteId,
+      at,
+      true,
+      only === undefined ? "all" : only.plans,
+    );
+    const patientActivated =
+      only === undefined || labs.length + plans.length > 0
+        ? yield* activatePatient(patientId, at)
+        : false;
     if (labs.length + plans.length > 0 || patientActivated) yield* touchNote(noteId, at);
-    const ids = (rows: ReadonlyArray<{ readonly id: string }>) =>
-      rows.map((row) => row.id).toSorted();
     return {
       labsVerified: labs.length,
       plansPlanned: plans.length,
       patientActivated,
-      labIds: ids(labs),
-      planIds: ids(plans),
+      labIds: labs.map(({ id }) => id),
+      planIds: plans.map(({ id }) => id),
+      reviewed: { labs, plans },
     };
   });
 
-  // The drafts of the notes a page lists, so each note can show what verifying it confirms.
+  // A note can move between the note read and the draft reads. Never show its new patient's
+  // review versions under the previous patient's name.
   const withDraftRows = Effect.fn("PatientStore.withDraftRows")(function* (
-    notes: ReadonlyArray<Omit<WaitingNote, "draftLabRows" | "draftPlanRows">>,
+    notes: ReadonlyArray<Note>,
   ) {
     if (notes.length === 0) return [];
     const ofNotes = sql.in(notes.map((note) => note.id));
     const labs = yield* selectLabs(sql`l.status = 'draft' AND l.source_note_id IN ${ofNotes}`);
     const plans = yield* selectPlans(sql`pl.status = 'draft' AND pl.source_note_id IN ${ofNotes}`);
-    return notes.map((note) => ({
-      ...note,
-      draftLabRows: labs.filter((lab) => lab.sourceNoteId === note.id),
-      draftPlanRows: plans.filter((plan) => plan.sourceNoteId === note.id),
-    }));
+    return notes.map((note) => {
+      const belongs = (row: Lab | Plan) =>
+        row.sourceNoteId === note.id && row.patientId === note.patientId;
+      const draftLabRows = labs.filter(belongs);
+      const draftPlanRows = plans.filter(belongs);
+      return {
+        ...note,
+        draftLabRows,
+        draftPlanRows,
+        draftLabs: draftLabRows.length,
+        draftPlans: draftPlanRows.length,
+      };
+    });
   });
 
   const searchPatients: PatientStore["Service"]["searchPatients"] = Effect.fn(
@@ -2121,7 +2294,15 @@ const make = Effect.gen(function* () {
           const linked = yield* readThreadPatient(threadId);
           return { ...found, relinkedFrom: Option.none<Patient>(), linked };
         }
-        const relinkedFrom = yield* linkThreadTo(threadId, found.match.value.id, at);
+        const patient = found.match.value;
+        const name = spellingKey(query.name ?? "");
+        if (
+          name !== "" &&
+          ![patient.name, ...patient.alsoWrittenAs].some((alias) => spellingKey(alias) === name)
+        ) {
+          return yield* new PatientIdentityMismatchError({});
+        }
+        const relinkedFrom = yield* linkThreadTo(threadId, patient.id, at);
         return { ...found, relinkedFrom, linked: found.match };
       }).pipe(sql.withTransaction, Effect.catchTags(transactionFailure("findPatientFromThread")));
     }),
@@ -2162,11 +2343,8 @@ const make = Effect.gen(function* () {
 
     getPatientHome: Effect.fn("PatientStore.getPatientHome")(function* (patientId) {
       const patient = yield* readPatient(patientId);
-      const notes = yield* sql<Omit<WaitingNote, "draftLabRows" | "draftPlanRows">>`
-        SELECT
-          ${noteColumns},
-          ${draftLabsOfNote} AS "draftLabs",
-          ${draftPlansOfNote} AS "draftPlans"
+      const notes = yield* sql<Note>`
+        SELECT ${noteColumns}
         FROM notes n
         WHERE n.patient_id = ${patient.id}
         ORDER BY n.date DESC, n.id DESC
@@ -2188,10 +2366,24 @@ const make = Effect.gen(function* () {
             WHERE patient_id = ${patient.id} AND status = 'draft' AND removed_at IS NULL
           ) AS "plans"
       `.pipe(failedIn("getPatientHome:drafts"));
+      // Rank only live, verified readings. Filtering afterwards would let a draft hide a
+      // verified measurement. Keep the same collected-day and tie order as the Labs panel.
+      const verifiedLabs = yield* sql<VerifiedLab>`
+        WITH recent AS (
+          SELECT ${labReadingColumns},
+            ROW_NUMBER() OVER (PARTITION BY l.lab_test_id ORDER BY l.collected DESC, l.id DESC) AS position
+          FROM labs l
+          JOIN lab_tests t ON t.id = l.lab_test_id
+          JOIN notes n ON n.id = l.source_note_id AND n.patient_id = l.patient_id
+          WHERE l.patient_id = ${patient.id} AND l.status = 'verified' AND l.removed_at IS NULL
+        )
+        SELECT * FROM recent WHERE position <= 2 ORDER BY collected ASC, id ASC
+      `.pipe(failedIn("getPatientHome:verifiedLabs"));
       return {
         patient,
         notes,
         threads,
+        verifiedLabs,
         draftLabs: drafts[0]?.labs ?? 0,
         draftPlans: drafts[0]?.plans ?? 0,
         upcomingPlans: yield* selectPlans(
@@ -2228,7 +2420,7 @@ const make = Effect.gen(function* () {
       }).pipe(sql.withTransaction, Effect.catchTags(transactionFailure("createPatientFromThread")));
     }),
 
-    updatePatient: Effect.fn("PatientStore.updatePatient")(function* (patientId, fields) {
+    updatePatient: Effect.fn("PatientStore.updatePatient")(function* (patientId, fields, threadId) {
       if (fields.name !== undefined) yield* requireText("name", fields.name);
       if (fields.status !== undefined) {
         yield* requireChoice("status", fields.status, PATIENT_STATUSES);
@@ -2241,6 +2433,12 @@ const make = Effect.gen(function* () {
       const name = fields.name === undefined ? undefined : tidy(fields.name);
       return yield* Effect.gen(function* () {
         const patient = yield* readPatient(patientId);
+        if (threadId !== undefined) {
+          const linked = yield* readThreadPatient(threadId);
+          if (Option.getOrUndefined(linked)?.id !== patientId) {
+            return yield* new ThreadNotLinkedError({ patientId });
+          }
+        }
         const held = yield* sql<{ readonly archivedFrom: "new" | "active" | null }>`
           SELECT archived_from AS "archivedFrom" FROM patients WHERE id = ${patientId}
         `.pipe(failedIn("updatePatient:archivedFrom"));
@@ -2369,11 +2567,8 @@ const make = Effect.gen(function* () {
     }),
 
     listNeedsYou: Effect.fn("PatientStore.listNeedsYou")(function* () {
-      const waiting = yield* sql<Omit<WaitingNote, "draftLabRows" | "draftPlanRows">>`
-        SELECT
-          ${noteColumns},
-          ${draftLabsOfNote} AS "draftLabs",
-          ${draftPlansOfNote} AS "draftPlans"
+      const waiting = yield* sql<Note>`
+        SELECT ${noteColumns}
         FROM notes n
         WHERE n.patient_id IS NULL OR ${asksOrHoldsDrafts}
         ORDER BY n.updated_at DESC, n.id DESC
@@ -2470,27 +2665,12 @@ const make = Effect.gen(function* () {
     returnNoteRowsToDraft: Effect.fn("PatientStore.returnNoteRowsToDraft")(
       function* (noteId, rows) {
         const at = yield* now;
-        yield* Effect.gen(function* () {
+        return yield* Effect.gen(function* () {
           yield* readNote(noteId);
-          const labs =
-            rows.labIds.length === 0
-              ? []
-              : yield* sql`
-                  UPDATE labs SET status = 'draft', updated_at = ${at}
-                  WHERE source_note_id = ${noteId} AND status = 'verified'
-                    AND removed_at IS NULL AND id IN ${sql.in(rows.labIds)}
-                  RETURNING id
-                `.pipe(failedIn("returnNoteRowsToDraft:updateLabs"));
-          const plans =
-            rows.planIds.length === 0
-              ? []
-              : yield* sql`
-                  UPDATE plans SET status = 'draft', updated_at = ${at}
-                  WHERE source_note_id = ${noteId} AND status = 'planned'
-                    AND removed_at IS NULL AND id IN ${sql.in(rows.planIds)}
-                  RETURNING id
-                `.pipe(failedIn("returnNoteRowsToDraft:updatePlans"));
+          const labs = yield* changeReview("lab", noteId, at, false, rows.labs);
+          const plans = yield* changeReview("plan", noteId, at, false, rows.plans);
           if (labs.length + plans.length > 0) yield* touchNote(noteId, at);
+          return { labIds: labs.map(({ id }) => id), planIds: plans.map(({ id }) => id) };
         }).pipe(sql.withTransaction, Effect.catchTags(transactionFailure("returnNoteRowsToDraft")));
       },
     ),
@@ -2529,13 +2709,33 @@ const make = Effect.gen(function* () {
       };
     }),
 
+    threadReviewRef: Effect.fn("PatientStore.threadReviewRef")((note, shown) => {
+      const draft = (row: Lab | Plan) =>
+        row.status === "draft" && row.sourceNoteId === note.id && row.patientId === note.patientId;
+      return reviewRef(note, { labs: shown.labs.filter(draft), plans: shown.plans.filter(draft) });
+    }),
+
     verifyThreadNote: Effect.fn("PatientStore.verifyThreadNote")(function* (input) {
       const at = yield* now;
       return yield* Effect.gen(function* () {
         const linked = yield* readThreadPatient(input.threadId);
         if (Option.isNone(linked))
           return yield* new ThreadHasNoPatientError({ before: "verifying" });
-        return yield* verify(yield* requireThreadNote(input.threadId, linked.value.id), at);
+        const patientId = linked.value.id;
+        const noteId = yield* requireThreadNote(input.threadId, patientId);
+        if (!input.reviewRef) return yield* new ThreadReviewRequiredError({});
+        const drafts = (table: "labs" | "plans") =>
+          sql<ReviewedRow>`
+            SELECT id, review_version AS "reviewVersion" FROM ${sql(table)}
+            WHERE source_note_id = ${noteId} AND patient_id = ${patientId}
+              AND status = 'draft' AND removed_at IS NULL
+          `.pipe(failedIn("verifyThreadNote:drafts"));
+        const current = { labs: yield* drafts("labs"), plans: yield* drafts("plans") };
+        const note = { id: noteId, patientId, threadId: input.threadId };
+        if ((yield* reviewRef(note, current)) !== input.reviewRef) {
+          return yield* new ThreadReviewRequiredError({});
+        }
+        return yield* verify(noteId, at, current);
       }).pipe(sql.withTransaction, Effect.catchTags(transactionFailure("verifyThreadNote")));
     }),
 
@@ -2569,17 +2769,6 @@ const make = Effect.gen(function* () {
     }),
 
     correctLab: Effect.fn("PatientStore.correctLab")(function* ({ labId, threadId, ...fields }) {
-      // A text sent alone would erase the number, and a pair that disagrees stores two results.
-      if (fields.valueText !== undefined && fields.valueText.trim() !== "") {
-        const readings = writtenNumberReadings(fields.valueText);
-        const value = fields.value ?? null;
-        if (value === null && readings.length > 0) {
-          return yield* new LabValueMismatchError({ reason: "text_is_a_number" });
-        }
-        if (value !== null && !readings.includes(value)) {
-          return yield* new LabValueMismatchError({ reason: "text_is_not_the_number" });
-        }
-      }
       const at = yield* now;
       return yield* Effect.gen(function* () {
         const lab = yield* readLiveLab(labId);
@@ -2744,6 +2933,7 @@ const make = Effect.gen(function* () {
         const lab = yield* readLiveLab(labId);
         const { patientId, sourceNoteId } = lab;
         if (patientId === null) return yield* new NoteInInboxError({ noteId: sourceNoteId });
+        yield* requireReview("lab", lab, input.reviewVersion);
         yield* requireUnchanged(input.ifUpdatedAt, "lab", lab);
         const changed = yield* sql`
           UPDATE labs
@@ -2751,10 +2941,11 @@ const make = Effect.gen(function* () {
           WHERE id = ${labId} AND status = ${verified ? "draft" : "verified"}
           RETURNING id
         `.pipe(failedIn("setLabVerified:update"));
-        if (changed.length === 0) return { updatedAt: lab.updatedAt };
+        if (changed.length === 0)
+          return { updatedAt: lab.updatedAt, reviewVersion: lab.reviewVersion };
         if (verified) yield* activatePatient(patientId, at);
         yield* touchNote(sourceNoteId, at);
-        return { updatedAt: at };
+        return { updatedAt: at, reviewVersion: (yield* readLabRow(labId)).reviewVersion };
       }).pipe(sql.withTransaction, Effect.catchTags(transactionFailure("setLabVerified")));
     }),
 
@@ -2765,6 +2956,7 @@ const make = Effect.gen(function* () {
         const plan = yield* readLivePlan(planId);
         const { patientId, sourceNoteId } = plan;
         if (patientId === null) return yield* new NoteInInboxError({ noteId: sourceNoteId });
+        yield* requireReview("plan", plan, input.reviewVersion);
         yield* requireUnchanged(input.ifUpdatedAt, "plan", plan);
         const changed = yield* sql`
           UPDATE plans
@@ -2772,10 +2964,11 @@ const make = Effect.gen(function* () {
           WHERE id = ${planId} AND status = ${verified ? "draft" : "planned"}
           RETURNING id
         `.pipe(failedIn("setPlanVerified:update"));
-        if (changed.length === 0) return { updatedAt: plan.updatedAt };
+        if (changed.length === 0)
+          return { updatedAt: plan.updatedAt, reviewVersion: plan.reviewVersion };
         if (verified) yield* activatePatient(patientId, at);
         yield* touchNote(sourceNoteId, at);
-        return { updatedAt: at };
+        return { updatedAt: at, reviewVersion: (yield* readPlanRow(planId)).reviewVersion };
       }).pipe(sql.withTransaction, Effect.catchTags(transactionFailure("setPlanVerified")));
     }),
 

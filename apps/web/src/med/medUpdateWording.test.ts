@@ -5,6 +5,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   getDesktopUpdateButtonTooltip,
   getDesktopUpdateDisabledReason,
+  getDesktopUpdateDownloadedVersion,
   getDesktopUpdateInstallConfirmationMessage,
 } from "../components/desktopUpdate.logic";
 import { announceMedUpdateReady } from "./medUpdateAnnounce";
@@ -55,6 +56,25 @@ describe("the update button's words", () => {
     expect(
       getDesktopUpdateButtonTooltip({ ...downloaded, status: "error", errorContext: "install" }),
     ).toBe("Update 2026.11.3 could not be installed. Click to try again.");
+  });
+
+  it("names a newer offer instead of announcing the retained older download", () => {
+    const newer = { ...found, availableVersion: "2026.11.4", downloadedVersion: "2026.11.3" };
+    expect(getDesktopUpdateDownloadedVersion(newer)).toBe("2026.11.4");
+    expect(getDesktopUpdateButtonTooltip(newer)).toBe(
+      "Update 2026.11.4 found. It downloads by itself.",
+    );
+    expect(medUpdateRowText(newer, "Update available.")).toBe("Update 2026.11.4 is available.");
+  });
+
+  it("reports an install failure even when the updater retains its download for a retry", () => {
+    const failed = { ...downloaded, errorContext: "install" as const };
+    expect(getDesktopUpdateButtonTooltip(failed)).toBe(
+      "Update 2026.11.3 could not be installed. Click to try again.",
+    );
+    expect(medUpdateRowText(failed, "Update available.")).toBe(
+      "Update 2026.11.3 could not be installed. Click to try again.",
+    );
   });
 
   it("warn that a running chat is interrupted before the restart", () => {

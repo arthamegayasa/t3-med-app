@@ -5,8 +5,22 @@
  */
 import type { EnvironmentId } from "@t3tools/contracts";
 
+import type { SidebarThreadSummary } from "../types";
+import { patientCheckout } from "./medHidden";
 import { useThreadPatientLink } from "./medData";
 import { T3MED } from "./t3med";
+
+/** Exclude repo metadata from live rows, hover cards, and the terms a sidebar search can match. */
+export function patientSidebarThread(thread: SidebarThreadSummary): SidebarThreadSummary {
+  if (!T3MED) return thread;
+  return {
+    ...patientCheckout(thread),
+    linkedPullRequest: null,
+    branchPullRequest: null,
+    pullRequests: [],
+    issues: [],
+  };
+}
 
 interface RowThread {
   readonly environmentId: EnvironmentId;
@@ -18,12 +32,18 @@ interface RowThread {
  * `projectDisplayName` on its first line, in its hover card and in its accessible label.
  */
 export function usePatientRow<
-  Props extends { readonly thread: RowThread; readonly projectDisplayName: string | null },
+  Props extends {
+    readonly thread: SidebarThreadSummary;
+    readonly projectDisplayName: string | null;
+  },
 >(props: Props): Props {
   const link = useThreadPatientLink(props.thread.environmentId, props.thread.id);
   if (!T3MED) return props;
-  const name = link?.name ?? null;
-  return name === props.projectDisplayName ? props : { ...props, projectDisplayName: name };
+  return {
+    ...props,
+    thread: patientSidebarThread(props.thread),
+    projectDisplayName: link?.name ?? null,
+  };
 }
 
 /** The linked patient's URN, as a line of a thread's hover card; nothing without one. */

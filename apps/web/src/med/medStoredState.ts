@@ -73,6 +73,8 @@ export const resolveNewThreadEnvMode: typeof upstreamNewThreadEnvMode = T3MED
 const KEPT_SURFACE_KINDS: ReadonlySet<string> = new Set([
   ...MED_SURFACE_KINDS,
   "side-chat",
+  "thread",
+  "subagents",
   "file",
 ]);
 

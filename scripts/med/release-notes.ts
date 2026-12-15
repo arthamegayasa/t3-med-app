@@ -4,7 +4,7 @@
  * update's "What's changed" (`apps/desktop/src/updates/releaseNotes.ts`), so what a doctor would
  * notice comes first and the checksum, which only the release page needs, last.
  */
-// @effect-diagnostics nodeBuiltinImport:off - A command-line entry point with no Effect runtime.
+// oxlint-disable effecttsgo/node-builtin-import -- A command-line entry point with no Effect runtime.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeProcess from "node:process";
 import * as NodeURL from "node:url";

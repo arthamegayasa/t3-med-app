@@ -1,20 +1,10 @@
-/**
- * T3 Med: the twin of upstream's "moves Tab through every settings section"
- * (`SettingsSidebarNav.composition.browser.test.tsx`), which expects every page of upstream's
- * navigation. Tab still walks the navigation in order, over the pages that are left.
- */
-import { expect, it, vi } from "vite-plus/test";
+// Tab walks only the Settings pages available in the patient workspace.
+import { expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../test/render";
 import { SettingsSidebarNav } from "../components/settings/SettingsSidebarNav";
 import { SidebarProvider } from "../components/ui/sidebar";
-
-vi.mock("../components/settings/useAvailableSettingsSearchItems", () => ({
-  useAvailableSettingsSearchItems: () => [
-    { id: "theme", title: "Theme", to: "/settings/appearance" },
-  ],
-}));
 
 it("moves Tab through every settings page a doctor has, in order", async () => {
   await page.viewport(1280, 800);
