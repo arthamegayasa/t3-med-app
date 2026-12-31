@@ -3,7 +3,7 @@
  * the others on this adapter) asks permission per tool call; this lifts "ask" to "allow" for a
  * patient tool of T3 Med's own MCP server, in the asking mode only, and for nothing else.
  */
-import type { RuntimeMode } from "@t3tools/contracts";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { isPatientToolCall } from "@t3tools/contracts/med";
 
 import type { AcpPermissionDisposition } from "../clientPolicy.ts";

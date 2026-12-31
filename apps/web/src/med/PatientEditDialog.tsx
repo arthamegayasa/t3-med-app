@@ -39,19 +39,23 @@ const isUrnTaken = Schema.is(MedUrnTakenError);
 const takenBy = (failure: unknown) => (isUrnTaken(failure) ? failure.patientName : null);
 
 function PatientEditForm({
-  patient,
+  patient: current,
   onClose,
 }: {
   readonly patient: MedPatientDetails;
   readonly onClose: () => void;
 }) {
   const id = useId();
+  const [patient] = useState(current);
   const [form, setForm] = useState(() => patientFormOf(patient));
   const [problem, setProblem] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const set = (fields: Partial<PatientForm>) => setForm({ ...form, ...fields });
 
   const submit = async () => {
+    const reviewVersion = patient.reviewVersion;
+    if (!reviewVersion || current.id !== patient.id || current.reviewVersion !== reviewVersion)
+      return setProblem("Patient details changed. Close and reopen to review the latest details.");
     const outcome = patientEditOf(patient, form);
     if (outcome.problem !== undefined) return setProblem(outcome.problem);
     const { change } = outcome;
@@ -63,20 +67,26 @@ function PatientEditForm({
         client.patients.updatePatient({
           headers: {},
           params: { patientId: patient.id },
-          payload: change,
+          payload: { ...change, reviewVersion },
         }),
       done: ({ name }) => `Saved the details of ${name}`,
       // Only what this edit changed goes back, so what was added since stays.
-      undo: (saved) => ({
-        send: (client) =>
-          client.patients.updatePatient({
-            headers: {},
-            params: { patientId: patient.id },
-            payload: patientUndoOf(patient, saved, change),
-          }),
-        done: `The details of ${patient.name} are as they were`,
-        failed: "Could not undo the edit",
-      }),
+      undo: (saved) =>
+        saved.reviewVersion
+          ? {
+              send: (client) =>
+                client.patients.updatePatient({
+                  headers: {},
+                  params: { patientId: patient.id },
+                  payload: {
+                    ...patientUndoOf(patient, saved, change),
+                    reviewVersion: saved.reviewVersion!,
+                  },
+                }),
+              done: `The details of ${patient.name} are as they were`,
+              failed: "Could not undo the edit",
+            }
+          : undefined,
     });
     if (result.ok) return onClose();
     setSaving(false);

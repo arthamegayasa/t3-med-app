@@ -3,7 +3,7 @@
  * (`apps/desktop/src/med/updates.ts`), so the one thing asked is when to restart. Upstream's
  * sentences stay in `desktopUpdate.logic.ts`, behind one line each; see FORK.md, Updates.
  */
-import type { DesktopUpdateState } from "@t3tools/contracts";
+import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
 
 import { APP_BASE_NAME } from "../branding";
 import { T3MED } from "./t3med";

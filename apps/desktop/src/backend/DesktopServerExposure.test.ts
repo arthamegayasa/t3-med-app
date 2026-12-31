@@ -68,11 +68,15 @@ function layerMockSpawner(statusJson: string | (() => string) = "{}", onSpawn?: 
   );
 }
 
-function layerEnvironmentFor(baseDir: string, env: Record<string, string | undefined> = {}) {
+function layerEnvironmentFor(
+  baseDir: string,
+  env: Record<string, string | undefined> = {},
+  platform: NodeJS.Platform = "darwin",
+) {
   return DesktopEnvironment.layer({
     dirname: "/repo/apps/desktop/src",
     homeDirectory: baseDir,
-    platform: "darwin",
+    platform,
     processArch: "x64",
     appVersion: "1.2.3",
     appPath: "/repo",
@@ -92,6 +96,7 @@ function layerEnvironmentFor(baseDir: string, env: Record<string, string | undef
 
 function layer(input: {
   readonly baseDir: string;
+  readonly platform?: NodeJS.Platform;
   readonly networkInterfaces?: DesktopNetworkInterfaces.NetworkInterfaces;
   readonly env?: Record<string, string | undefined>;
   readonly spawnerLayer?: Layer.Layer<ChildProcessSpawner.ChildProcessSpawner>;
@@ -99,7 +104,7 @@ function layer(input: {
   readonly managedPolicyLayer?: Layer.Layer<DesktopManagedPolicy.DesktopManagedPolicy>;
 }) {
   const env = { T3CODE_HOME: input.baseDir, ...input.env };
-  const layerEnvironment = layerEnvironmentFor(input.baseDir, env);
+  const layerEnvironment = layerEnvironmentFor(input.baseDir, env, input.platform);
   const layerNetwork = Layer.succeed(DesktopNetworkInterfaces.DesktopNetworkInterfaces, {
     read: Effect.succeed(input.networkInterfaces ?? emptyNetworkInterfaces),
   });
@@ -152,26 +157,77 @@ const withHarness = <A, E, R>(
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped);
 
 describe("DesktopServerExposure", () => {
-  it.effect("falls back to local-only without losing the requested network preference", () =>
-    withHarness(
-      emptyNetworkInterfaces,
+  it.effect.each(["T3MED_LINUX_PRIVATE", "T3MED_LOOPBACK_ONLY"])(
+    "keeps Linux local at startup and ignores live exposure changes with %s",
+    (flag) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.makeTempDirectoryScoped();
+        const networkInterfaces: Record<
+          string,
+          DesktopNetworkInterfaces.NetworkInterfaces[string]
+        > = {};
+        yield* Effect.gen(function* () {
+          const server = yield* DesktopServerExposure.DesktopServerExposure;
+          const settings = yield* DesktopAppSettings.DesktopAppSettings;
+          yield* settings.setServerExposureMode("network-accessible");
+          yield* settings.setTailscaleServe({ enabled: true, port: Option.none() });
+          const initial = yield* server.configureFromSettings({ port: 3900 });
+          assert.equal(initial.mode, "local-only");
+          assert.isFalse(initial.tailscaleServeEnabled);
+          assert.equal((yield* server.backendConfig).bindHost, "127.0.0.1");
+          Object.assign(networkInterfaces, lanNetworkInterfaces);
+          assert.deepEqual(yield* server.getState, initial);
+          yield* settings.setServerExposureMode("local-only");
+          yield* settings.setTailscaleServe({ enabled: false, port: Option.none() });
+          for (const change of [
+            yield* server.setMode("network-accessible"),
+            yield* server.setTailscaleServeEnabled({ enabled: true }),
+          ]) {
+            assert.deepEqual(change.state, initial);
+            assert.isFalse(change.requiresRelaunch);
+          }
+          assert.equal((yield* settings.get).serverExposureMode, "local-only");
+          assert.isFalse((yield* settings.get).tailscaleServeEnabled);
+          assert.equal((yield* server.backendConfig).bindHost, "127.0.0.1");
+          assert.isFalse((yield* server.backendConfig).tailscaleServeEnabled);
+          assert.deepEqual(
+            (yield* server.getAdvertisedEndpoints).map((e) => e.reachability),
+            ["loopback"],
+          );
+        }).pipe(
+          Effect.provide(
+            layer({
+              baseDir,
+              platform: "linux",
+              networkInterfaces,
+              env: { [flag]: "1", T3CODE_DESKTOP_HTTPS_ENDPOINTS: "https://example.invalid" },
+            }),
+          ),
+        );
+      }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Effect.scoped),
+  );
+
+  it.effect("serves a network that connects after launch without a restart", () => {
+    const networkInterfaces: Record<string, DesktopNetworkInterfaces.NetworkInterfaces[string]> =
+      {};
+    return withHarness(
+      networkInterfaces,
       Effect.gen(function* () {
         const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
         const settings = yield* DesktopAppSettings.DesktopAppSettings;
-
         yield* settings.setServerExposureMode("network-accessible");
+        yield* serverExposure.configureFromSettings({ port: 4173 });
+        assert.equal((yield* serverExposure.backendConfig).bindHost, "0.0.0.0");
 
-        const state = yield* serverExposure.configureFromSettings({ port: 4173 });
-        assert.equal(state.mode, "local-only");
-        assert.equal(state.endpointUrl, null);
-        assert.equal((yield* settings.get).serverExposureMode, "network-accessible");
+        Object.assign(networkInterfaces, lanNetworkInterfaces);
 
-        const backendConfig = yield* serverExposure.backendConfig;
-        assert.equal(backendConfig.bindHost, "127.0.0.1");
-        assert.equal(backendConfig.httpBaseUrl.href, "http://127.0.0.1:4173/");
+        const state = yield* serverExposure.getState;
+        assert.equal(state.mode, "network-accessible");
+        assert.equal(state.endpointUrl, "http://192.168.1.20:4173");
       }),
-    ),
-  );
+    );
+  });
 
   it.effect("starts local-only, Serve off, when a managed policy keeps clients local", () =>
     withHarness(
@@ -255,6 +311,28 @@ describe("DesktopServerExposure", () => {
     ),
   );
 
+  it.effect("prefers a Hyper-V external switch over the Default Switch and WSL", () =>
+    withHarness(
+      {
+        "vEthernet (WSL)": [{ address: "172.24.48.1", family: "IPv4", internal: false }],
+        "vEthernet (Default Switch)": [{ address: "172.25.80.1", family: "IPv4", internal: false }],
+        "vEthernet (WSL (Hyper-V firewall))": [
+          { address: "172.24.144.1", family: "IPv4", internal: false },
+        ],
+        "vEthernet (External Switch)": [
+          { address: "192.168.1.147", family: "IPv4", internal: false },
+        ],
+      },
+      Effect.gen(function* () {
+        const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
+        yield* serverExposure.configureFromSettings({ port: 4173 });
+
+        const change = yield* serverExposure.setMode("network-accessible");
+        assert.equal(change.state.advertisedHost, "192.168.1.147");
+      }),
+    ),
+  );
+
   it.effect("advertises a br-* host bridge only when no other LAN address exists", () =>
     withHarness(
       {
@@ -283,6 +361,24 @@ describe("DesktopServerExposure", () => {
 
         const change = yield* serverExposure.setMode("network-accessible");
         assert.equal(change.state.advertisedHost, "192.168.1.20");
+      }),
+    ),
+  );
+
+  it.effect("skips RFC 2544 198.18.0.0/15 TUN adapters when advertising the LAN host", () =>
+    withHarness(
+      {
+        Mihomo: [{ address: "198.18.0.1", family: "IPv4", internal: false }],
+        Tailscale: [{ address: "100.111.91.102", family: "IPv4", internal: false }],
+        Ethernet: [{ address: "192.168.1.3", family: "IPv4", internal: false }],
+      },
+      Effect.gen(function* () {
+        const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
+        yield* serverExposure.configureFromSettings({ port: 4173 });
+
+        const change = yield* serverExposure.setMode("network-accessible");
+        assert.equal(change.state.advertisedHost, "192.168.1.3");
+        assert.equal(change.state.endpointUrl, "http://192.168.1.3:4173");
       }),
     ),
   );

@@ -2,8 +2,15 @@
  * T3 Med: what the patient surfaces decide before they draw, kept free of React. Nothing here
  * converts a unit or computes a change: those numbers are the store's and are only laid out.
  */
-import { writtenNumberReadings } from "@t3tools/contracts/med";
-import type { MedLab, MedNote, MedPatientRecord, MedPlan } from "@t3tools/contracts/med";
+import { MedTimelineDate, writtenNumberReadings } from "@t3tools/contracts/med";
+import type {
+  MedLab,
+  MedLabViewSnapshot,
+  MedNote,
+  MedPatientRecord,
+  MedPlan,
+} from "@t3tools/contracts/med";
+import * as Schema from "effect/Schema";
 import type { ComponentType } from "react";
 
 import { formatDay } from "./medLogic";
@@ -56,16 +63,52 @@ export interface LabSeries {
   readonly notConverted: number;
 }
 
+const validDay = Schema.is(MedTimelineDate);
+const usableReading = (row: MedLab) =>
+  row.status === "verified" &&
+  Number.isFinite(row.value) &&
+  row.unit.trim() !== "" &&
+  validDay(row.collected);
+
+/** Summary shows the last verified result beside a draft, never an arbitrary same-day draw. */
+export function summaryPrior(results: ReadonlyArray<MedLab>) {
+  const latest = results.at(-1);
+  const verified = results.filter((row) => row.status === "verified");
+  const prior = latest?.status === "draft" ? verified.at(-1) : verified.at(-2);
+  if (!latest || !prior || !usableReading(prior)) return undefined;
+  if (verified.filter((row) => row.collected === prior.collected).length !== 1) return undefined;
+  if (latest.status === "draft") return prior;
+  return usableReading(latest) &&
+    prior.collected < latest.collected &&
+    latest.changeFromBaseline !== null &&
+    (prior.isBaseline || prior.valueInBaselineUnit !== null)
+    ? prior
+    : undefined;
+}
+
 /**
  * One test's results as chart points. A result is plotted only with the value the store gave
  * it in the baseline's unit; its own number, in another unit, would draw a change that never was.
  */
 export function labSeries(results: ReadonlyArray<MedLab>): LabSeries | null {
-  const baseline = results.find((result) => result.isBaseline && result.value !== null);
-  if (baseline === undefined || baseline.value === null) return null;
-  const points = results.flatMap((result): ReadonlyArray<LabPoint> => {
+  const verified = results.filter((row) => row.status === "verified");
+  // A second numeric draw makes the day ambiguous even when it lacks a conversion.
+  const numeric = verified.filter((row) => Number.isFinite(row.value));
+  if (new Set(numeric.map((row) => row.collected)).size !== numeric.length) return null;
+  const baseline = verified.find((result) => result.isBaseline);
+  if (!baseline || !usableReading(baseline)) return null;
+  const points = verified.flatMap((result): ReadonlyArray<LabPoint> => {
+    if (!usableReading(result)) return [];
+    if (
+      result !== baseline &&
+      (result.collected <= baseline.collected ||
+        (!result.changeUnit && result.unit !== baseline.unit) ||
+        result.notCompared)
+    ) {
+      return [];
+    }
     const value = result.id === baseline.id ? baseline.value : result.valueInBaselineUnit;
-    if (value === null) return [];
+    if (value === null || !Number.isFinite(value)) return [];
     // The store hands a result in the baseline's own unit back untouched.
     const converted = value !== result.value;
     return [
@@ -76,17 +119,17 @@ export function labSeries(results: ReadonlyArray<MedLab>): LabSeries | null {
         label: converted ? formatLabNumber(value) : result.valueText,
         written: valueLabel(result),
         converted,
-        draft: result.status === "draft",
+        draft: false,
         baseline: result.id === baseline.id,
       },
     ];
   });
-  const notNumeric = results.filter((result) => result.value === null).length;
+  const notNumeric = verified.length - numeric.length;
   return {
-    unit: results.find((result) => result.changeUnit !== null)?.changeUnit ?? baseline.unit,
+    unit: verified.find((result) => result.changeUnit !== null)?.changeUnit ?? baseline.unit,
     points,
     notNumeric,
-    notConverted: results.length - points.length - notNumeric,
+    notConverted: verified.length - points.length - notNumeric,
   };
 }
 
@@ -109,7 +152,13 @@ export function notOnChartLabel(
 }
 
 /** The chart in words, for a reader who cannot see it. */
-export function describeSeries(name: string, series: LabSeries): string {
+export function describeSeries(name: string, series: LabSeries, inspectionHint?: string): string {
+  const first = series.points[0];
+  const last = series.points.at(-1);
+  if (inspectionHint && first && last) {
+    const status = series.points.some((point) => point.draft) ? "" : "verified ";
+    return `${name} in ${series.unit}: ${series.points.length} ${status}results, ${first.label} on ${formatDay(first.collected, "")} to ${last.label} on ${formatDay(last.collected, "")}. ${inspectionHint}`;
+  }
   const results = series.points.map((point) => {
     const status = point.draft ? "draft" : "verified";
     return `${point.label} on ${formatDay(point.collected, "")} (${
@@ -156,12 +205,16 @@ export function chartGeometry(series: LabSeries): ChartGeometry {
   });
   const step = sameDay === 0 ? 0 : Math.min(SAME_DAY_STEP, SAME_DAY_ROOM / sameDay);
   const room = 100 - sameDay * step;
-  const values = series.points.map((point) => point.value);
-  const highest = Math.max(...values);
-  const lowest = Math.min(...values);
+  // Passing the entire series as arguments to Math.max can exceed the engine's stack limit.
+  let highest = series.points[0]?.value ?? 0;
+  let lowest = highest;
+  for (const { value } of series.points) {
+    highest = Math.max(highest, value);
+    lowest = Math.min(lowest, value);
+  }
   const range = Math.max(
     highest - lowest,
-    MIN_VALUE_SPAN * Math.max(...values.map((value) => Math.abs(value))),
+    MIN_VALUE_SPAN * Math.max(Math.abs(highest), Math.abs(lowest)),
   );
   const middle = (highest + lowest) / 2;
   const yOf = (value: number) => (range === 0 ? 50 : 50 + ((middle - value) / range) * 100);
@@ -225,8 +278,9 @@ const NO_CHANGE = 1e-12;
 
 /** How a result stands to the baseline, in the store's own numbers. */
 export function changeLabel(lab: MedLab): string {
-  if (lab.isBaseline) return "Baseline";
-  if (lab.changeFromBaseline !== null) {
+  if (lab.status === "draft") return "Not compared: draft";
+  if (lab.isBaseline && usableReading(lab)) return "Baseline";
+  if (lab.changeFromBaseline !== null && usableReading(lab)) {
     const unit = lab.changeUnit === null || lab.changeUnit === "" ? "" : ` ${lab.changeUnit}`;
     if (Math.abs(lab.changeFromBaseline) <= Math.abs(lab.valueInBaselineUnit ?? 0) * NO_CHANGE) {
       return `0${unit}${lab.changePercent === null ? "" : " (0%)"}`;
@@ -357,4 +411,89 @@ export function patientLauncherActions(
       return [shortcut == null ? action : { ...action, shortcut }];
     }),
   ];
+}
+
+/** Keep all draws in a date cell. A draft baseline cannot anchor a verified comparison. */
+export function labHistory(labs: ReadonlyArray<MedLab>) {
+  const dates = [...new Set(labs.map((lab) => lab.collected))].toSorted().reverse();
+  const rows = groupLabTests(labs).map((group) => {
+    const verified = group.results.filter((result) => result.status === "verified");
+    const last = verified.at(-1);
+    const byDate = new Map<string, MedLab[]>();
+    for (const result of group.results) {
+      const cell = byDate.get(result.collected);
+      if (cell) cell.push(result);
+      else byDate.set(result.collected, [result]);
+    }
+    const trend = labSeries(verified);
+    const baseline = trend ? verified.find((result) => result.isBaseline) : undefined;
+    const change =
+      last && trend?.points.at(-1)?.id === last.id && last.changeFromBaseline !== null
+        ? last
+        : null;
+    const prior = verified.at(-2);
+    const previous = change && prior && trend?.points.at(-2)?.id === prior.id ? prior : null;
+    const latestVerified = last ? verified.filter((lab) => lab.collected === last.collected) : [];
+    return { ...group, byDate, trend, change, previous, latestVerified, baseline };
+  });
+  return { dates, rows };
+}
+
+export type LabHistoryStatus =
+  | "all"
+  | "abnormal"
+  | "unspecified"
+  | MedLab["status"]
+  | NonNullable<MedLab["flag"]>;
+
+/** A display alias can select several distinct tests. Their histories still use labTestId. */
+export function presetLabTestIds(
+  rows: ReadonlyArray<LabTestGroup>,
+  catalogue: MedLabViewSnapshot["catalogue"],
+  testIds: ReadonlyArray<string>,
+) {
+  const choices = new Map(
+    catalogue.flatMap((entry) => entry.labTestIds.map((id) => [id, entry.id] as const)),
+  );
+  const grouped = new Map<string, Array<string>>();
+  for (const row of rows) {
+    const key = row.latest.testId ?? choices.get(row.labTestId);
+    if (key === undefined) continue;
+    const ids = grouped.get(key);
+    if (ids) ids.push(row.labTestId);
+    else grouped.set(key, [row.labTestId]);
+  }
+  return testIds.flatMap((id) => grouped.get(id) ?? []);
+}
+
+/** A filter selects tests, never individual draws. Hiding a date would change the trend's context. */
+export function filterLabHistory(
+  history: ReturnType<typeof labHistory>,
+  {
+    status = "all",
+    labTestIds,
+    search = "",
+  }: {
+    readonly status?: LabHistoryStatus;
+    readonly labTestIds?: ReadonlyArray<string> | undefined;
+    readonly search?: string;
+  },
+) {
+  const term = search.trim().toLowerCase();
+  const tests = new Map(history.rows.map((row) => [row.labTestId, row]));
+  const ordered = labTestIds ? labTestIds.flatMap((id) => tests.get(id) ?? []) : history.rows;
+  const rows = ordered.filter(
+    (row) =>
+      (!term ||
+        row.name.toLowerCase().includes(term) ||
+        row.results.some((lab) => lab.testAsWritten.toLowerCase().includes(term))) &&
+      (status === "all" ||
+        row.results.some((lab) => {
+          if (status === "abnormal") return lab.flag === "high" || lab.flag === "low";
+          if (status === "unspecified") return lab.flag === null;
+          return lab.status === status || lab.flag === status;
+        })),
+  );
+  const visibleDays = new Set(rows.flatMap((row) => [...row.byDate.keys()]));
+  return { rows, dates: history.dates.filter((day) => visibleDays.has(day)) };
 }

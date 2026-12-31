@@ -1,5 +1,5 @@
 import { DEFAULT_KEYBINDINGS } from "@t3tools/shared/keybindings";
-import { STATIC_KEYBINDING_COMMANDS } from "@t3tools/contracts";
+import { STATIC_KEYBINDING_COMMANDS } from "@t3tools/contracts/keybindings";
 import { describe, expect, it } from "vite-plus/test";
 
 import { getCommandPaletteInputPlaceholder } from "../components/CommandPalette.logic";
@@ -17,7 +17,6 @@ import {
 } from "../components/threadActionMenu.logic";
 import {
   hidesKeybindingCommand,
-  hidesSettingsSection,
   hidesSettingsTarget,
   MED_UPSTREAM_NAMES,
   patientCheckout,
@@ -76,14 +75,14 @@ const everySetting = filterAvailableSettingsSearchItems({
   hasFastWorktreeCheckoutEnvironment: true,
   hasAgentFeedbackEnvironment: true,
   hasSecretProvidersEnvironment: true,
-  hasMcpGatewayEnvironment: true,
+  hasDeleteOldToolCallsEnvironment: true,
   hasTextGeneratorsEnvironment: true,
   hasPrimaryEnvironment: true,
 });
 
 describe("Settings in a patient workspace", () => {
   it("lists the pages a doctor uses, and drops the Code group whole", () => {
-    const groups = patientSettingsNavGroups(settingsNavGroups(true, true));
+    const groups = patientSettingsNavGroups(settingsNavGroups(true));
     expect(groups.map((group) => group.paths)).toEqual([
       [
         "/settings/general",
@@ -115,19 +114,12 @@ describe("Settings in a patient workspace", () => {
       expect(searchIds.has(id) || pagesSource.includes(`id="${id}"`), id).toBe(true);
       expect(hidesSettingsTarget(id), id).toBe(true);
     }
-    const card = await source("../components/settings/ProviderInstanceCard.tsx");
-    for (const title of MED_UPSTREAM_NAMES.settingsSectionTitles) {
-      expect(card.includes(`title={gt\`${title}\`}`), title).toBe(true);
-      // Only a section without an anchor is hidden by its title.
-      expect(hidesSettingsSection(undefined, title), title).toBe(true);
-      expect(hidesSettingsSection("some-other-section", title), title).toBe(false);
-    }
     for (const id of Object.keys(MED_UPSTREAM_NAMES.rowText)) {
       expect(searchIds.has(id), id).toBe(true);
     }
     expect(hidesSettingsTarget("default-permissions")).toBe(false);
     expect(hidesSettingsTarget(undefined)).toBe(false);
-    expect(hidesSettingsSection("authorized-clients", "Authorized clients")).toBe(false);
+    expect(hidesSettingsTarget("all-clients")).toBe(false);
   });
 
   it("finds no setting of a hidden page, a hidden row or a hidden shortcut", () => {
@@ -149,6 +141,10 @@ describe("Settings in a patient workspace", () => {
     ]) {
       expect(ids.has(id), id).toBe(false);
     }
+    for (const query of ["command", "binary path", "environment variables"]) {
+      expect(searchSettings(query, found).map((item) => item.id)).not.toContain("providers");
+    }
+    expect(searchSettings("copilot", found).map((item) => item.id)).toContain("providers");
     // What a doctor does look for is still found.
     for (const id of [
       "default-model",
@@ -193,7 +189,7 @@ describe("pages opened by their URL", () => {
     for (const path of MED_UPSTREAM_NAMES.settingsPaths) {
       expect(patientRedirect(path), path).toBe("/settings/general");
     }
-    for (const path of ["/issues", "/workflows", "/pull-requests"]) {
+    for (const path of ["/issues", "/workflows", "/pull-requests", "/wrapped"]) {
       expect(patientRedirect(path)).toBe("/patients");
     }
     expect(patientRedirect("/pull-requests/anything")).toBe("/patients");
@@ -298,7 +294,12 @@ describe("keyboard shortcuts of hidden controls", () => {
       "thread.editQueuedMessage",
       "thread.previous",
       "thread.next",
+      "thread.previousTurn",
+      "thread.nextTurn",
+      "thread.recent.next",
+      "thread.recent.previous",
       "thread.copyReference",
+      "thread.toggleRead",
       "thread.settle",
       "thread.pin",
       "thread.popout",
@@ -456,7 +457,6 @@ describe("menus of a thread and a draft", () => {
     ]);
     expect(items.find((item) => item.id === "copy")?.children?.map((child) => child.id)).toEqual([
       "copy-thread-id",
-      "copy-thread",
     ]);
   });
 
@@ -511,6 +511,7 @@ describe("the command palette", () => {
       "action:add-project:wsl-folder",
       "action:copy-prompt-link",
       "action:copy-prompt-link-with-context",
+      "action:copy-thread-link",
       "action:custom-frontend",
       "action:issues",
       "action:link-pull-request",
@@ -525,10 +526,12 @@ describe("the command palette", () => {
       "action:restore-bundled-frontend",
       "action:search-project-contents",
       "action:share-thread-with-guest",
+      "action:toggle-boring-sidebar",
       "action:triage",
       "action:use-custom-frontend",
       "action:use-in-another-app",
       "action:workflows",
+      "action:wrapped",
       "find-in-browser-page",
     ]);
     // Each hidden id is one upstream still writes; a renamed one would come back unseen.
@@ -560,6 +563,7 @@ describe("the composer's menus", () => {
       { type: "slash-command", command: "clear" },
       command("compact"),
       command("clear"),
+      { type: "slash-command", command: "wrapped" },
       // Codex's: one keeps working unasked, the other sends the thread to OpenAI.
       command("goal"),
       command("feedback"),

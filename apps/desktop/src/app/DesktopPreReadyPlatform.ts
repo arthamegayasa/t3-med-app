@@ -2,6 +2,7 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import * as NodeWorkerThreads from "node:worker_threads";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -12,10 +13,13 @@ import * as Electron from "electron";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as DesktopEarlyElectronStartup from "./DesktopEarlyElectronStartup.ts";
+import type { DesktopWaylandOutputWorkerData } from "./DesktopWaylandOutputWorker.ts";
 import { trimmedString } from "./DesktopConfig.ts";
 import { resolveDesktopAppBranding } from "./DesktopEnvironment.ts";
 import {
   appImageUrlHandlerPath,
+  executableLinkPath,
+  needsExecQuoting,
   renderAppImageUrlHandler,
   renderUrlHandlerDesktopEntry,
   replacedVersionedAppImagePath,
@@ -39,6 +43,42 @@ function readCommandLineSwitchValue(
   return value.length > 0 ? value : null;
 }
 
+// Chromium aborts this process, and the server with it, once the GPU process keeps crashing in the last
+// fallback mode. The switch also stops the fallback to software rendering, so it must wait for that mode.
+function keepAliveAfterLastGpuFallback(_event: Electron.Event, details: Electron.Details): void {
+  if (details.type !== "GPU") return;
+  // Rejects only in the last mode, where Chromium blocks GPU access. Feature statuses can't tell: they
+  // read as disabled in software GL too until its GPU process has started.
+  Electron.app.getGPUInfo("basic").catch(() => {
+    Electron.app.off("child-process-gone", keepAliveAfterLastGpuFallback);
+    Electron.app.commandLine.appendSwitch("disable-gpu-process-crash-limit");
+  });
+}
+
+// Until the compositor advertises an output, Chromium's Wayland setup spins on this thread before
+// ready, and its platform is already fixed. Only another thread can notice and replace the process.
+function watchForWaylandWithoutOutputs(
+  linux: DesktopEarlyElectronStartup.EarlyLinuxElectronOptions,
+): void {
+  // Chromium uses an inherited WAYLAND_SOCKET instead of the named one, and it can't be shared.
+  if (process.env.WAYLAND_SOCKET) return;
+  try {
+    const worker = new NodeWorkerThreads.Worker(
+      NodePath.join(__dirname, "app", "DesktopWaylandOutputWorker.cjs"),
+      {
+        workerData: {
+          args: process.argv.slice(1),
+          // A direct X11 restart would detach the private profile from its supervisor and stdin.
+          canRestart: Boolean(process.env.DISPLAY) && !linux.isDevelopment && !linux.privateLinux,
+        } satisfies DesktopWaylandOutputWorkerData,
+      },
+    );
+    worker.unref();
+    worker.on("error", () => undefined);
+    Electron.app.once("ready", () => void worker.terminate());
+  } catch {}
+}
+
 export const resolveEarlyLinuxElectronOptionsFromProcess = (
   homeDirectory: string,
 ): DesktopEarlyElectronStartup.EarlyLinuxElectronOptions =>
@@ -59,6 +99,7 @@ export class DesktopPreReadyElectronOptions extends Context.Service<
 
 const LinuxDesktopEntryConfig = Config.all({
   xdgDataHome: trimmedString("XDG_DATA_HOME"),
+  t3Home: trimmedString("T3CODE_HOME"),
   launcherPath: trimmedString("T3CODE_DESKTOP_LAUNCHER_PATH"),
   appImagePath: trimmedString("APPIMAGE"),
   // electron-updater sets this on the AppImage it relaunches after installing an update.
@@ -71,6 +112,7 @@ export const make = Effect.gen(function* () {
   const homeDirectory = yield* HostProcess.HomeDirectory;
   const linuxDesktopEntryConfig = yield* LinuxDesktopEntryConfig;
   return yield* Effect.sync((): DesktopPreReadyElectronOptions["Service"] => {
+    Electron.app.on("child-process-gone", keepAliveAfterLastGpuFallback);
     const linuxPasswordStoreCommandLine =
       platform === "linux"
         ? readCommandLineSwitchValue(Electron.app.commandLine, "password-store")
@@ -90,94 +132,113 @@ export const make = Effect.gen(function* () {
           NodeFS.writeFileSync(path, value, "utf8");
         },
       });
-      // The portal also requires a valid desktop entry. An AppImage update may
-      // have removed the executable referenced by the previous launch's entry.
-      try {
-        const applicationsDir = NodePath.posix.join(
-          Option.getOrElse(linuxDesktopEntryConfig.xdgDataHome, () =>
-            NodePath.posix.join(homeDirectory, ".local", "share"),
-          ),
-          "applications",
-        );
-        NodeFS.mkdirSync(applicationsDir, { recursive: true });
-        const iconPath = Electron.app.isPackaged
-          ? NodePath.posix.join(
-              applicationsDir,
-              "..",
-              "icons",
-              `${linux.linuxDesktopEntryName}.png`,
-            )
-          : undefined;
-        if (iconPath !== undefined) {
-          try {
-            NodeFS.mkdirSync(NodePath.posix.dirname(iconPath), { recursive: true });
-            // Electron's copyFileSync from app.asar extracts to a temp file it never deletes.
-            NodeFS.writeFileSync(
-              iconPath,
-              NodeFS.readFileSync(
-                NodePath.posix.join(
-                  Electron.app.getAppPath(),
-                  "apps/desktop/prod-resources/icon.png",
+      if (!linux.privateLinux) {
+        // The portal also requires a valid desktop entry. An AppImage update may
+        // have removed the executable referenced by the previous launch's entry.
+        try {
+          const applicationsDir = NodePath.posix.join(
+            Option.getOrElse(linuxDesktopEntryConfig.xdgDataHome, () =>
+              NodePath.posix.join(homeDirectory, ".local", "share"),
+            ),
+            "applications",
+          );
+          NodeFS.mkdirSync(applicationsDir, { recursive: true });
+          const iconPath = Electron.app.isPackaged
+            ? NodePath.posix.join(
+                applicationsDir,
+                "..",
+                "icons",
+                `${linux.linuxDesktopEntryName}.png`,
+              )
+            : undefined;
+          if (iconPath !== undefined) {
+            try {
+              NodeFS.mkdirSync(NodePath.posix.dirname(iconPath), { recursive: true });
+              // Electron's copyFileSync from app.asar extracts to a temp file it never deletes.
+              NodeFS.writeFileSync(
+                iconPath,
+                NodeFS.readFileSync(
+                  NodePath.posix.join(
+                    Electron.app.getAppPath(),
+                    "apps/desktop/prod-resources/icon.png",
+                  ),
                 ),
-              ),
-            );
-          } catch {}
-        }
-        const desktopEntryPath = NodePath.posix.join(applicationsDir, linux.linuxDesktopEntryName);
-        const { appImagePath } = linuxDesktopEntryConfig;
-        if (
-          Option.isSome(appImagePath) &&
-          Option.isNone(linuxDesktopEntryConfig.launcherPath) &&
-          Option.contains(linuxDesktopEntryConfig.relaunchedByUpdater, "true")
-        ) {
-          try {
-            const replacedPath = replacedVersionedAppImagePath({
-              previousEntry: NodeFS.readFileSync(desktopEntryPath, "utf8"),
-              appImagePath: appImagePath.value,
-            });
-            // Relative, so the pair survives a moved folder; symlink never overwrites a file.
-            if (replacedPath !== null) {
-              NodeFS.symlinkSync(NodePath.posix.basename(appImagePath.value), replacedPath);
-            }
-          } catch {}
-        }
-        let execTarget =
-          Option.getOrUndefined(linuxDesktopEntryConfig.launcherPath) ?? process.execPath;
-        if (Option.isNone(linuxDesktopEntryConfig.launcherPath) && Option.isSome(appImagePath)) {
-          const handlerPath = appImageUrlHandlerPath(
+              );
+            } catch {}
+          }
+          const desktopEntryPath = NodePath.posix.join(
             applicationsDir,
             linux.linuxDesktopEntryName,
-            NodePath.posix.join,
           );
-          // Only the instance holding the single-instance lock records itself, after startup.
-          if (!NodeFS.existsSync(handlerPath)) {
-            NodeFS.mkdirSync(NodePath.posix.dirname(handlerPath), { recursive: true });
-            NodeFS.writeFileSync(
-              handlerPath,
-              renderAppImageUrlHandler({
+          const { appImagePath } = linuxDesktopEntryConfig;
+          if (
+            Option.isSome(appImagePath) &&
+            Option.isNone(linuxDesktopEntryConfig.launcherPath) &&
+            Option.contains(linuxDesktopEntryConfig.relaunchedByUpdater, "true")
+          ) {
+            try {
+              const replacedPath = replacedVersionedAppImagePath({
+                previousEntry: NodeFS.readFileSync(desktopEntryPath, "utf8"),
                 appImagePath: appImagePath.value,
-                executablePath: process.execPath,
-                pid: process.pid,
-              }),
-              { encoding: "utf8", mode: 0o755 },
-            );
+              });
+              // Relative, so the pair survives a moved folder; symlink never overwrites a file.
+              if (replacedPath !== null) {
+                NodeFS.symlinkSync(NodePath.posix.basename(appImagePath.value), replacedPath);
+              }
+            } catch {}
           }
-          execTarget = handlerPath;
-        }
-        NodeFS.writeFileSync(
-          desktopEntryPath,
-          renderUrlHandlerDesktopEntry({
-            displayName: resolveDesktopAppBranding({
-              isDevelopment: linux.isDevelopment,
-              appVersion: Electron.app.getVersion(),
-            }).displayName,
-            execTarget,
-            scheme: ElectronProtocol.getDesktopScheme(linux.isDevelopment),
-            ...(iconPath === undefined ? {} : { iconPath }),
-          }),
-          "utf8",
-        );
-      } catch {}
+          let execTarget =
+            Option.getOrUndefined(linuxDesktopEntryConfig.launcherPath) ?? process.execPath;
+          if (Option.isNone(linuxDesktopEntryConfig.launcherPath) && Option.isSome(appImagePath)) {
+            const handlerPath = appImageUrlHandlerPath(
+              applicationsDir,
+              linux.linuxDesktopEntryName,
+              NodePath.posix.join,
+            );
+            // Only the instance holding the single-instance lock records itself, after startup.
+            if (!NodeFS.existsSync(handlerPath)) {
+              NodeFS.mkdirSync(NodePath.posix.dirname(handlerPath), { recursive: true });
+              NodeFS.writeFileSync(
+                handlerPath,
+                renderAppImageUrlHandler({
+                  appImagePath: appImagePath.value,
+                  executablePath: process.execPath,
+                  pid: process.pid,
+                  t3Home: Option.map(linuxDesktopEntryConfig.t3Home, NodePath.posix.resolve),
+                }),
+                { encoding: "utf8", mode: 0o755 },
+              );
+            }
+            execTarget = handlerPath;
+          } else if (
+            Option.isNone(linuxDesktopEntryConfig.launcherPath) &&
+            needsExecQuoting(process.execPath)
+          ) {
+            // Registration creates the link after startup; a second instance must not undo its entry.
+            const linkPath = executableLinkPath(
+              applicationsDir,
+              linux.linuxDesktopEntryName,
+              NodePath.posix.join,
+            );
+            try {
+              if (NodeFS.readlinkSync(linkPath) === process.execPath) execTarget = linkPath;
+            } catch {}
+          }
+          NodeFS.writeFileSync(
+            desktopEntryPath,
+            renderUrlHandlerDesktopEntry({
+              displayName: resolveDesktopAppBranding({
+                isDevelopment: linux.isDevelopment,
+                appVersion: Electron.app.getVersion(),
+              }).displayName,
+              execTarget,
+              scheme: ElectronProtocol.getDesktopScheme(linux.isDevelopment),
+              ...(iconPath === undefined ? {} : { iconPath }),
+            }),
+            "utf8",
+          );
+        } catch {}
+      }
       // Chromium caches portal identity; set it before any asynchronous initialization.
       Electron.app.setDesktopName(linux.linuxDesktopEntryName);
       if (linux.passwordStore !== null && linuxPasswordStoreCommandLine === null) {
@@ -210,4 +271,18 @@ export const make = Effect.gen(function* () {
 export const layer = Layer.mergeAll(
   ElectronProtocol.layerSchemePrivileges,
   Layer.effect(DesktopPreReadyElectronOptions, make),
+);
+
+// Build only once the single-instance lock is held: a launch that lost it exits at once, and exiting
+// while the worker is still loading crashes inside Node. Must not yield, or Chromium blocks first.
+export const layerWaylandOutputWatch = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const { linux } = yield* DesktopPreReadyElectronOptions;
+    if (
+      linux !== null &&
+      readCommandLineSwitchValue(Electron.app.commandLine, "ozone-platform") === "wayland"
+    ) {
+      watchForWaylandWithoutOutputs(linux);
+    }
+  }),
 );

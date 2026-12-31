@@ -3,11 +3,8 @@
  * Each store asks here once: a hidden setting reads as upstream's default, and a saved tab of a
  * hidden surface is dropped. With `T3MED` off every function hands back what it was given.
  */
-import {
-  type ClientSettings,
-  DEFAULT_CLIENT_SETTINGS,
-  type ThreadEnvMode,
-} from "@t3tools/contracts";
+import { type ClientSettings, DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { type ThreadEnvMode } from "@t3tools/contracts/environment";
 import { resolveNewThreadEnvMode as upstreamNewThreadEnvMode } from "@t3tools/shared/projectSettings";
 
 import { MED_SURFACE_KINDS } from "./medSurfaces";

@@ -1,6 +1,6 @@
 /** T3 Med: one patient: who they are, a new chat about them, and their earlier chats. */
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { MedPatientHome } from "@t3tools/contracts/med";
 import { useState } from "react";
 
@@ -22,9 +22,13 @@ import {
 import { ageOn, draftsLabel, earlierChats, formatDay } from "./medLogic";
 import { NoteRowActions } from "./MedNoteActions";
 import { MedPage } from "./MedPage";
+import { MedPagedList } from "./MedPagedList";
 import { PlanRowActions } from "./MedPlanActions";
 import { MedPlanRow } from "./MedPlanRow";
 import { MedRemoved } from "./MedRemoved";
+import { T3MED } from "./t3med";
+import { MedTimelineNewPlan } from "./MedTimelinePlans";
+import { MedWorkspace } from "./MedWorkspace";
 import { PatientEditDialog } from "./PatientEditDialog";
 
 const STATUS_LABEL = { new: "New", active: "Active", archived: "Archived" } as const;
@@ -52,9 +56,17 @@ export function PatientFacts({
 // Bringing back returns the patient to the status held before archiving, which the store
 // keeps: a patient who was new is new again, not active.
 const setArchived =
-  (patientId: string, archived: boolean): MedSend<unknown> =>
+  (
+    patientId: string,
+    archived: boolean,
+    reviewVersion: string,
+  ): MedSend<MedPatientHome["patient"]> =>
   (client) =>
-    client.patients.updatePatient({ headers: {}, params: { patientId }, payload: { archived } });
+    client.patients.updatePatient({
+      headers: {},
+      params: { patientId },
+      payload: { archived, reviewVersion },
+    });
 
 /**
  * Edit, and archive or bring back. Archiving takes the patient off Needs you and Upcoming and
@@ -63,7 +75,8 @@ const setArchived =
 function PatientControls({ patient }: { readonly patient: MedPatientHome["patient"] }) {
   const mayChange = useMedMayChange();
   const [editing, setEditing] = useState(false);
-  if (!mayChange) return null;
+  const reviewVersion = patient.reviewVersion;
+  if (!mayChange || !reviewVersion) return null;
   const archived = patient.status === "archived";
   return (
     <>
@@ -74,16 +87,19 @@ function PatientControls({ patient }: { readonly patient: MedPatientHome["patien
         variant="outline"
         onClick={() =>
           void actOnMed({
-            send: setArchived(patient.id, !archived),
+            send: setArchived(patient.id, !archived, reviewVersion),
             done: archived ? `Brought back ${patient.name}` : `Archived ${patient.name}`,
             failed: archived ? "Could not bring this patient back" : "Could not archive",
-            undo: {
-              send: setArchived(patient.id, archived),
-              done: archived
-                ? `${patient.name} is archived again`
-                : `${patient.name} is no longer archived`,
-              failed: "Could not undo",
-            },
+            undo: (saved) =>
+              saved.reviewVersion
+                ? {
+                    send: setArchived(patient.id, archived, saved.reviewVersion),
+                    done: archived
+                      ? `${patient.name} is archived again`
+                      : `${patient.name} is no longer archived`,
+                    failed: "Could not undo",
+                  }
+                : undefined,
           })
         }
       >
@@ -144,7 +160,7 @@ export function PatientHomePage({ patientId }: { readonly patientId: string }) {
           const { patient, notes, threads, draftLabs, draftPlans, upcomingPlans } = home;
           const drafts = draftsLabel(draftLabs, draftPlans);
           const chats = earlierChats(notes, threads);
-          return (
+          const overview = (
             <>
               <div className="flex flex-col gap-1.5 px-2.5 pt-4">
                 <h2 className="m-0 font-semibold text-2xl tracking-tight wrap-anywhere">
@@ -167,9 +183,10 @@ export function PatientHomePage({ patientId }: { readonly patientId: string }) {
                   </div>
                 ) : null}
               </div>
-              <div className="flex flex-wrap items-center gap-2 px-2.5">
-                {mayChange && query.error === null ? (
-                  <PatientChatActions key={patient.id} home={home} />
+              <div key={patient.id} className="flex flex-wrap items-center gap-2 px-2.5">
+                {mayChange && query.error === null ? <PatientChatActions home={home} /> : null}
+                {mayChange && query.isSuccess && !query.isPending ? (
+                  <MedTimelineNewPlan patient={patient} today={today} />
                 ) : null}
                 <PatientControls patient={patient} />
               </div>
@@ -180,17 +197,21 @@ export function PatientHomePage({ patientId }: { readonly patientId: string }) {
                     <span>Plans</span>
                     <span>Due</span>
                   </MedPage.Lead>
-                  <MedPage.List aria-label="Plans">
-                    {upcomingPlans.map((plan) => (
-                      <MedPlanRow
-                        key={plan.id}
-                        plan={plan}
-                        today={today}
-                        showStatus
-                        actions={mayChange ? <PlanRowActions plan={plan} /> : undefined}
-                      />
-                    ))}
-                  </MedPage.List>
+                  <MedPagedList key={patient.id} items={upcomingPlans} label="plans">
+                    {(visible) => (
+                      <MedPage.List aria-label="Plans">
+                        {visible.map((plan) => (
+                          <MedPlanRow
+                            key={plan.id}
+                            plan={plan}
+                            today={today}
+                            showStatus
+                            actions={mayChange ? <PlanRowActions plan={plan} /> : undefined}
+                          />
+                        ))}
+                      </MedPage.List>
+                    )}
+                  </MedPagedList>
                 </section>
               )}
               <section className="flex flex-col gap-1 pt-2">
@@ -203,45 +224,62 @@ export function PatientHomePage({ patientId }: { readonly patientId: string }) {
                     No chats yet. Start one to ask about {patient.name} or to paste their data.
                   </MedPage.Note>
                 ) : (
-                  <MedPage.List aria-label="Earlier chats">
-                    {chats.map((chat) =>
-                      chat.kind === "thread" ? (
-                        <LinkedThreadRow
-                          key={chat.threadId}
-                          threadId={chat.threadId}
-                          day={chat.day}
-                          today={today}
-                          actionsEnd={mayChange ? "menu" : undefined}
-                        />
-                      ) : (
-                        <MedPage.ThreadRow
-                          key={chat.note.id}
-                          threadId={chat.note.threadId}
-                          actionsEnd={mayChange ? "menu" : undefined}
-                          actions={<NoteRowActions note={chat.note} patientName={patient.name} />}
-                        >
-                          <MedPage.Primary className="max-w-[45%] shrink-0">
-                            {chat.note.title}
-                          </MedPage.Primary>
-                          <MedPage.Secondary className="flex-1 text-xs">
-                            {chat.note.summary}
-                          </MedPage.Secondary>
-                          {questionWaits(chat.note) ? (
-                            <Badge variant="info" size="sm">
-                              Needs you
-                            </Badge>
-                          ) : null}
-                          <MedPage.Aside className="ml-0">
-                            {formatDay(chat.day, today)}
-                          </MedPage.Aside>
-                        </MedPage.ThreadRow>
-                      ),
+                  <MedPagedList key={patient.id} items={chats} label="earlier chats">
+                    {(visible) => (
+                      <MedPage.List aria-label="Earlier chats">
+                        {visible.map((chat) =>
+                          chat.kind === "thread" ? (
+                            <LinkedThreadRow
+                              key={chat.threadId}
+                              threadId={chat.threadId}
+                              day={chat.day}
+                              today={today}
+                              actionsEnd={mayChange ? "menu" : undefined}
+                            />
+                          ) : (
+                            <MedPage.ThreadRow
+                              key={chat.note.id}
+                              threadId={chat.note.threadId}
+                              actionsEnd={mayChange ? "menu" : undefined}
+                              actions={
+                                <NoteRowActions note={chat.note} patientName={patient.name} />
+                              }
+                            >
+                              <MedPage.Primary className="max-w-[45%] shrink-0">
+                                {chat.note.title}
+                              </MedPage.Primary>
+                              <MedPage.Secondary className="flex-1 text-xs">
+                                {chat.note.summary}
+                              </MedPage.Secondary>
+                              {questionWaits(chat.note) ? (
+                                <Badge variant="info" size="sm">
+                                  Needs you
+                                </Badge>
+                              ) : null}
+                              <MedPage.Aside className="ml-0">
+                                {formatDay(chat.day, today)}
+                              </MedPage.Aside>
+                            </MedPage.ThreadRow>
+                          ),
+                        )}
+                      </MedPage.List>
                     )}
-                  </MedPage.List>
+                  </MedPagedList>
                 )}
               </section>
               <MedRemoved patientId={patient.id} />
             </>
+          );
+          if (!T3MED) return overview;
+          return (
+            <MedWorkspace
+              key={patient.id}
+              home={home}
+              today={today}
+              canDiscuss={mayChange && query.error === null}
+            >
+              {overview}
+            </MedWorkspace>
           );
         }}
       </MedPage.Query>

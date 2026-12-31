@@ -1,3 +1,7 @@
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { DraftId, useComposerDraftStore } from "../composerDraftStore";
+import { useUiStateStore } from "../uiStateStore";
 import { T3MED } from "../med/t3med";
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import type { AnyRouter } from "@tanstack/react-router";
@@ -24,7 +28,12 @@ type Match = {
 };
 
 function routerAt(matches: Match[]) {
-  const state = { matches };
+  const state = {
+    matches,
+    get location() {
+      return { pathname: this.matches.at(-1)?.pathname ?? "/" };
+    },
+  };
   return {
     router: { state } as unknown as AnyRouter,
     navigate: (next: Match[]) => {
@@ -63,6 +72,41 @@ function selectThread(threadKey: string) {
 }
 
 describe("chat route commands", () => {
+  it("keeps a new Med draft on the active project despite a saved machine filter", async () => {
+    const assigned = scopeProjectRef(EnvironmentId.make("assigned"), ProjectId.make("clinical"));
+    const previous = DraftId.make("draft-med-source");
+    const { router } = routerAt([
+      ...CHAT,
+      {
+        routeId: "/_chat/draft/$draftId",
+        pathname: "/draft/draft-med-source",
+        params: { draftId: previous },
+      },
+    ]);
+    using stack = new DisposableStack();
+    const ui = useUiStateStore.getState();
+    const drafts = useComposerDraftStore.getState();
+    stack.defer(() => useUiStateStore.setState(ui, true));
+    stack.defer(() => useComposerDraftStore.setState(drafts, true));
+    drafts.setProjectDraftThreadId(assigned, previous);
+    drafts.setPrompt(previous, "Synthetic unsent question");
+    useUiStateStore.setState({ sidebarExcludedEnvironmentIds: [assigned.environmentId] });
+    const opened: DraftId[] = [];
+    stack.defer(
+      installChatRouteCommands({
+        ...router,
+        navigate: async ({ params }: { params: { draftId: DraftId } }) => {
+          opened.push(params.draftId);
+        },
+      } as unknown as AnyRouter),
+    );
+    expect(pressMod("n").defaultPrevented).toBe(true);
+    await vi.waitFor(() => expect(opened).toHaveLength(1));
+    expect(opened[0]).not.toBe(previous);
+    expect(drafts.getDraftSession(opened[0]!)).toMatchObject(assigned);
+    expect(drafts.getComposerDraft(previous)?.prompt).toBe("Synthetic unsent question");
+  });
+
   it("stays out of the way off the chat route and under modal pages", () => {
     const { router, navigate } = routerAt([{ routeId: "__root__", pathname: "/pair" }]);
     using stack = new DisposableStack();

@@ -1,13 +1,13 @@
+import { TextGenerationError } from "@t3tools/contracts/git";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   type ListTextGeneratorModelsInput,
   type ListTextGeneratorModelsResult,
-  type ProviderInstanceId,
-  TextGenerationError,
   type TextGeneratorConfig,
-  TextGeneratorError,
   type TextGeneratorModel,
+  TextGeneratorError,
   textGeneratorForSelection,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Context from "effect/Context";
@@ -15,8 +15,10 @@ import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
-import { HttpClient } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
 
+import { privateDesktop } from "../med/privateDesktop.ts";
+import { privateProviderReason } from "../med/privateProviders.ts";
 import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
 import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -58,6 +60,7 @@ const generatorLabel = (config: TextGeneratorConfig) => {
 
 /** @public */
 export const make = Effect.gen(function* () {
+  const localOnly = yield* privateDesktop;
   const settingsService = yield* ServerSettings.ServerSettingsService;
   const secrets = yield* SecretResolver.SecretResolver;
   const http = yield* HttpClient.HttpClient;
@@ -113,12 +116,14 @@ export const make = Effect.gen(function* () {
     const config = yield* readConfig(id).pipe(Effect.orElseSucceed(() => undefined));
     if (config === undefined) return undefined;
     const label = generatorLabel(config);
-    if (!config.enabled) {
+    if (localOnly || !config.enabled) {
       return ((request) =>
         Effect.fail(
           new TextGenerationError({
             operation: request.operation,
-            detail: `${label} is off. Turn it on in Settings → Providers.`,
+            detail: localOnly
+              ? privateProviderReason
+              : `${label} is off. Turn it on in Settings → Providers.`,
           }),
         )) satisfies TextGenerationOperations.Runner;
     }
@@ -127,6 +132,7 @@ export const make = Effect.gen(function* () {
 
   const listModels = Effect.fn("TextGenerators.listModels")(
     function* (input: ListTextGeneratorModelsInput) {
+      if (localOnly) return yield* new TextGeneratorRequestError({ detail: privateProviderReason });
       if (allowListed) {
         return yield* new TextGeneratorRequestError({
           detail: "Your organization's provider policy turns off text generators.",
@@ -169,8 +175,11 @@ export const make = Effect.gen(function* () {
         // An explicit test sends one tiny request: some APIs list models without checking the key.
         const model =
           input.model ??
-          (models.find((candidate) => /haiku|mini|flash|nano/i.test(candidate.id)) ?? models[0])
-            ?.id;
+          (
+            models.find((candidate) =>
+              /(?:^|[^a-z])(?:haiku|mini|flash|nano)(?:$|[^a-z])/i.test(candidate.id),
+            ) ?? models[0]
+          )?.id;
         if (model === undefined) {
           return yield* new TextGeneratorRequestError({
             detail: `${connection.label} lists no models to test with.`,

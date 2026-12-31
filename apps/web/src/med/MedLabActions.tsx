@@ -1,5 +1,6 @@
 /** T3 Med: what the doctor can do to one filed result, and the form that corrects it. */
-import type { MedLab } from "@t3tools/contracts/med";
+import { MedChangedSinceError, type MedLab } from "@t3tools/contracts/med";
+import * as Effect from "effect/Effect";
 import { useId, useState } from "react";
 
 import { Button } from "../components/ui/button";
@@ -53,42 +54,52 @@ const FLAGS = [
 ] as const;
 
 interface Stamp {
+  readonly reviewVersion: string;
   readonly updatedAt: string;
 }
 
 // `ifUpdatedAt` is sent by an undo: the row as the undone change left it, or nothing is done.
 const setVerified =
-  (
-    labId: string,
-    verified: boolean,
-    reviewVersion: string,
-    ifUpdatedAt?: string,
-  ): MedSend<Stamp & { readonly reviewVersion: string }> =>
+  (labId: string, verified: boolean, reviewVersion: string, ifUpdatedAt?: string): MedSend<Stamp> =>
   (client) =>
-    client.patients.setLabVerified({
-      headers: {},
-      params: { labId },
-      payload: { verified, reviewVersion, ...(ifUpdatedAt === undefined ? {} : { ifUpdatedAt }) },
-    });
+    !reviewVersion?.trim()
+      ? Effect.fail(new MedChangedSinceError({ row: "lab", id: labId }))
+      : client.patients.setLabVerified({
+          headers: {},
+          params: { labId },
+          payload: {
+            verified,
+            reviewVersion,
+            ...(ifUpdatedAt === undefined ? {} : { ifUpdatedAt }),
+          },
+        });
 
 export const setLabRemoved =
-  (labId: string, removed: boolean, ifUpdatedAt?: string): MedSend<Stamp> =>
+  (labId: string, removed: boolean, reviewVersion: string, ifUpdatedAt?: string): MedSend<Stamp> =>
   (client) =>
-    client.patients.setLabRemoved({
-      headers: {},
-      params: { labId },
-      payload: { removed, ...(ifUpdatedAt === undefined ? {} : { ifUpdatedAt }) },
-    });
+    !reviewVersion?.trim()
+      ? Effect.fail(new MedChangedSinceError({ row: "lab", id: labId }))
+      : client.patients.setLabRemoved({
+          headers: {},
+          params: { labId },
+          payload: {
+            removed,
+            reviewVersion,
+            ...(ifUpdatedAt === undefined ? {} : { ifUpdatedAt }),
+          },
+        });
 
 // Names the correction it takes back, so it never undoes one made after it.
 const undoCorrection =
-  (labId: string, revisionId: string | undefined): MedSend<unknown> =>
+  (labId: string, revisionId: string | undefined, reviewVersion: string): MedSend<unknown> =>
   (client) =>
-    client.patients.undoLabCorrection({
-      headers: {},
-      params: { labId },
-      payload: revisionId === undefined ? {} : { revisionId },
-    });
+    !revisionId?.trim() || !reviewVersion?.trim()
+      ? Effect.fail(new MedChangedSinceError({ row: "lab", id: labId }))
+      : client.patients.undoLabCorrection({
+          headers: {},
+          params: { labId },
+          payload: { revisionId, reviewVersion },
+        });
 
 /** What each correction replaced, the latest first, under the result it belongs to. */
 export function LabRevisions({ lab, today }: { readonly lab: MedLab; readonly today: string }) {
@@ -112,19 +123,28 @@ export function LabRevisions({ lab, today }: { readonly lab: MedLab; readonly to
 }
 
 function CorrectLabDialog({
-  lab,
+  lab: current,
   onClose,
 }: {
   readonly lab: MedLab;
   readonly onClose: () => void;
 }) {
   const id = useId();
+  const [lab] = useState(current);
   const [form, setForm] = useState(() => labFormOf(lab));
   const [problem, setProblem] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const set = (fields: Partial<LabForm>) => setForm({ ...form, ...fields });
 
   const submit = async () => {
+    if (
+      !lab.reviewVersion?.trim() ||
+      current.id !== lab.id ||
+      current.noteId !== lab.noteId ||
+      current.status !== lab.status ||
+      current.reviewVersion !== lab.reviewVersion
+    )
+      return setProblem("This result changed. Close and reopen it to review the latest value.");
     const outcome = labCorrectionOf(lab, form);
     if (outcome.problem !== undefined) return setProblem(outcome.problem);
     const { change } = outcome;
@@ -133,10 +153,14 @@ function CorrectLabDialog({
     setProblem(null);
     const result = await actOnMed({
       send: (client) =>
-        client.patients.correctLab({ headers: {}, params: { labId: lab.id }, payload: change }),
+        client.patients.correctLab({
+          headers: {},
+          params: { labId: lab.id },
+          payload: { ...change, reviewVersion: lab.reviewVersion },
+        }),
       done: `Corrected ${lab.testName}. It is a draft until you verify it.`,
       undo: (corrected) => ({
-        send: undoCorrection(lab.id, corrected.revisions[0]?.id),
+        send: undoCorrection(lab.id, corrected.revisions[0]?.id, corrected.reviewVersion),
         done: "Correction undone",
         failed: "Could not undo the correction",
       }),
@@ -164,8 +188,9 @@ function CorrectLabDialog({
           <DialogHeader>
             <DialogTitle>Correct this result</DialogTitle>
             <DialogDescription>
-              {lab.testName}, {valueLabel(lab)}. What it says now is kept, so the correction can be
-              undone.
+              {lab.testName}, {valueLabel(lab)}
+              {lab.drawRef ? ` · ${lab.drawRef}` : ""}. What it says now is kept, so the correction
+              can be undone.
             </DialogDescription>
           </DialogHeader>
           <DialogPanel>
@@ -284,7 +309,7 @@ export function LabRowActions({ lab, today }: { readonly lab: MedLab; readonly t
   const mayChange = useMedMayChange();
   const [correcting, setCorrecting] = useState(false);
   if (!mayChange) return null;
-  const name = `${lab.testName} ${valueLabel(lab)}`;
+  const name = [`${lab.testName} ${valueLabel(lab)}`, lab.drawRef].filter(Boolean).join(" · ");
   const run: Record<LabAction, () => void> = {
     verify: () =>
       void actOnMed({
@@ -311,17 +336,17 @@ export function LabRowActions({ lab, today }: { readonly lab: MedLab; readonly t
     correct: () => setCorrecting(true),
     "undo-correction": () =>
       void actOnMed({
-        send: undoCorrection(lab.id, lab.revisions[0]?.id),
+        send: undoCorrection(lab.id, lab.revisions[0]?.id, lab.reviewVersion),
         done: `Put back what ${lab.testName} said before`,
         failed: "Could not undo the correction",
       }),
     remove: () =>
       void actOnMed({
-        send: setLabRemoved(lab.id, true),
+        send: setLabRemoved(lab.id, true, lab.reviewVersion),
         done: `Removed ${name}`,
         failed: "Could not remove this result",
-        undo: ({ updatedAt }) => ({
-          send: setLabRemoved(lab.id, false, updatedAt),
+        undo: ({ updatedAt, reviewVersion }) => ({
+          send: setLabRemoved(lab.id, false, reviewVersion, updatedAt),
           done: `Put back ${name}`,
           failed: "Could not put it back",
         }),

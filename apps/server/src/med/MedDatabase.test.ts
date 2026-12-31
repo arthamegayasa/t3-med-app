@@ -32,9 +32,14 @@ it.layer(NodeServices.layer)("MedDatabase", (it) => {
       const path = yield* Path.Path;
 
       assert.deepStrictEqual(yield* tableNames, [
+        "clinical_audit",
+        "clinical_audit_context",
         "lab_revisions",
         "lab_tests",
         "labs",
+        "med_document_files",
+        "med_documents",
+        "med_lab_views",
         "note_files",
         "notes",
         "patients",
@@ -127,6 +132,20 @@ it.layer(NodeServices.layer)("MedDatabase", (it) => {
 
       yield* Effect.gen(function* () {
         const store = yield* PatientStore.PatientStore;
+        const db = yield* MedDatabase.MedDatabase;
+        const binding = yield* db<{
+          patient_id: string;
+          confirmed: number;
+          conflicted: number;
+          review_version: string;
+        }>`
+          SELECT patient_id, confirmed, conflicted, review_version FROM thread_patients WHERE thread_id = 'thread-1'
+        `;
+        assert.lengthOf(binding, 1);
+        assert.strictEqual(binding[0]!.patient_id, "p1");
+        assert.strictEqual(binding[0]!.confirmed, 0);
+        assert.strictEqual(binding[0]!.conflicted, 0);
+        assert.isNotEmpty(binding[0]!.review_version);
         const before = yield* store.getPatientRecord({ patientId: "p1" });
         assert.deepStrictEqual(
           before.labs.map((lab) => [
@@ -164,7 +183,7 @@ it.layer(NodeServices.layer)("MedDatabase", (it) => {
       }).pipe(
         Effect.provide(
           PatientStore.layer.pipe(
-            Layer.provide(MedDatabase.layerFromPath(dbPath)),
+            Layer.provideMerge(MedDatabase.layerFromPath(dbPath)),
             Layer.provide(NodeCrypto.layer),
           ),
         ),

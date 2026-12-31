@@ -1,8 +1,12 @@
-import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type { AnyRouter } from "@tanstack/react-router";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import * as commandPalette from "../commandPaletteBus";
+import { DraftId, useComposerDraftStore } from "../composerDraftStore";
+import { T3MED } from "../med/t3med";
 import * as newThread from "../hooks/useHandleNewThread";
 import * as settings from "../hooks/useSettings";
 import * as storage from "../hooks/useLocalStorage";
@@ -10,7 +14,7 @@ import * as threadActions from "../lib/chatThreadActions";
 import * as entities from "../state/entities";
 import * as projectsState from "../state/projects";
 import { useUiStateStore } from "../uiStateStore";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import type { Project } from "../types";
 import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
@@ -33,7 +37,7 @@ function project(id: string): Project {
 
 describe("new thread commands", () => {
   it.each([
-    { mode: "normal", count: 2, command: "chat.new", picker: true },
+    { mode: "normal", count: 2, command: "chat.new", picker: !T3MED },
     { mode: "boring", count: 1, command: "chat.new", picker: false },
     { mode: "boring", count: 2, command: "chat.newLocal", picker: false },
   ] as const)("$mode sidebar, $count projects, $command: picker=$picker", (scenario) => {
@@ -76,7 +80,7 @@ describe("new thread commands", () => {
     }
   });
 
-  it("starts in the project the sidebar is filtered to without opening the picker", () => {
+  it("uses only visible sidebar filters when opening a new thread", () => {
     using _settings = vi
       .spyOn(settings, "getClientSettings")
       .mockReturnValue(DEFAULT_CLIENT_SETTINGS);
@@ -89,8 +93,15 @@ describe("new thread commands", () => {
       .spyOn(newThread, "createNewThreadHandler")
       .mockReturnValue(handleNewThread as never);
     using register = vi.spyOn(dispatcher, "registerCommands").mockReturnValue(() => {});
-    const router = { state: { matches: [] } } as unknown as AnyRouter;
+    const draftId = DraftId.make("active-draft");
+    const router = { state: { matches: [{ params: { draftId } }] } } as unknown as AnyRouter;
     using stack = new DisposableStack();
+    const drafts = useComposerDraftStore.getState();
+    stack.defer(() => useComposerDraftStore.setState(drafts, true));
+    drafts.setProjectDraftThreadId(
+      scopeProjectRef(EnvironmentId.make("local"), ProjectId.make("active")),
+      draftId,
+    );
     stack.defer(installChatRouteCommands(router));
     const idleKey = buildSidebarProjectSnapshots({
       projects: [project("idle")],
@@ -99,15 +110,33 @@ describe("new thread commands", () => {
       primaryEnvironmentId: null,
       resolveEnvironmentLabel: () => null,
     })[0]!.projectKey;
+    const previous = useUiStateStore.getState();
+    stack.defer(() => useUiStateStore.setState(previous, true));
     useUiStateStore.setState({ sidebarProjectScopeKeys: [idleKey] });
-    stack.defer(() => useUiStateStore.setState({ sidebarProjectScopeKeys: [] }));
 
-    register.mock.calls[0]![0]["chat.new"]!({
-      preventDefault: vi.fn(),
-      stopPropagation: vi.fn(),
-    } as unknown as KeyboardEvent);
+    const start = () =>
+      register.mock.calls[0]![0]["chat.new"]!({
+        preventDefault: vi.fn(),
+        stopPropagation: vi.fn(),
+      } as unknown as KeyboardEvent);
 
+    start();
     expect(openPicker).not.toHaveBeenCalled();
-    expect(handleNewThread).toHaveBeenCalledWith({ environmentId: "local", projectId: "idle" });
+    expect(handleNewThread).toHaveBeenCalledWith({
+      environmentId: "local",
+      projectId: T3MED ? "active" : "idle",
+    });
+
+    const remote = { ...project("remote"), environmentId: EnvironmentId.make("studio") };
+    _projects.mockReturnValue([project("active"), project("idle"), remote]);
+    useUiStateStore.setState({
+      sidebarProjectScopeKeys: [],
+      sidebarExcludedEnvironmentIds: [EnvironmentId.make("local")],
+    });
+    start();
+    expect(handleNewThread).toHaveBeenLastCalledWith({
+      environmentId: T3MED ? "local" : "studio",
+      projectId: T3MED ? "active" : "remote",
+    });
   });
 });

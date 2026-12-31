@@ -10,28 +10,34 @@ const {
   hasSwitchMock,
   registerSchemesMock,
   setDesktopNameMock,
+  waylandWorkerMock,
   mkdirSyncMock,
   writeFileSyncMock,
   copyFileSyncMock,
   execFileSyncMock,
   readFileSyncMock,
   symlinkSyncMock,
+  readlinkSyncMock,
 } = vi.hoisted(() => ({
   appendSwitchMock: vi.fn(),
   getSwitchValueMock: vi.fn(),
   hasSwitchMock: vi.fn(),
   registerSchemesMock: vi.fn(),
   setDesktopNameMock: vi.fn(),
+  waylandWorkerMock: vi.fn(),
   mkdirSyncMock: vi.fn(),
   writeFileSyncMock: vi.fn(),
   copyFileSyncMock: vi.fn(),
   execFileSyncMock: vi.fn(),
   readFileSyncMock: vi.fn(),
   symlinkSyncMock: vi.fn(),
+  readlinkSyncMock: vi.fn(),
 }));
 
 vi.mock("electron", () => ({
   app: {
+    on: vi.fn(),
+    once: vi.fn(),
     setDesktopName: setDesktopNameMock,
     getVersion: () => "0.0.37",
     isPackaged: true,
@@ -47,6 +53,16 @@ vi.mock("electron", () => ({
   },
 }));
 
+vi.mock("node:worker_threads", () => ({
+  Worker: class {
+    constructor(_path: string, options: { workerData: { canRestart: boolean } }) {
+      waylandWorkerMock(options.workerData.canRestart);
+    }
+    unref() {}
+    on() {}
+  },
+}));
+
 vi.mock("node:fs", () => ({
   readFileSync: readFileSyncMock,
   existsSync: () => false,
@@ -54,6 +70,7 @@ vi.mock("node:fs", () => ({
   writeFileSync: writeFileSyncMock,
   copyFileSync: copyFileSyncMock,
   symlinkSync: symlinkSyncMock,
+  readlinkSync: readlinkSyncMock,
 }));
 
 vi.mock("node:child_process", () => ({
@@ -70,13 +87,61 @@ describe("DesktopPreReadyPlatform", () => {
     hasSwitchMock.mockReset();
     registerSchemesMock.mockReset();
     setDesktopNameMock.mockReset();
+    waylandWorkerMock.mockReset();
     mkdirSyncMock.mockReset();
     writeFileSyncMock.mockReset();
     copyFileSyncMock.mockReset();
     execFileSyncMock.mockReset();
     readFileSyncMock.mockReset().mockReturnValue("{}");
     symlinkSyncMock.mockReset();
+    readlinkSyncMock.mockReset();
   });
+
+  it.effect.each([true, false])(
+    "only allows an unsupervised Wayland restart outside private Linux (private=%s)",
+    (privateLinux) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          vi.stubEnv("WAYLAND_SOCKET", undefined);
+          vi.stubEnv("DISPLAY", ":1");
+          hasSwitchMock.mockImplementation((name: string) => name === "ozone-platform");
+          getSwitchValueMock.mockReturnValue("wayland");
+          yield* Layer.build(
+            DesktopPreReadyPlatform.layerWaylandOutputWatch.pipe(
+              Layer.provide(
+                Layer.succeed(DesktopPreReadyPlatform.DesktopPreReadyElectronOptions, {
+                  linux: {
+                    privateLinux,
+                    isDevelopment: false,
+                    linuxDesktopEntryName: "test.desktop",
+                    passwordStore: null,
+                  },
+                  linuxPasswordStoreCommandLine: null,
+                }),
+              ),
+            ),
+          );
+          assert.deepEqual(waylandWorkerMock.mock.calls, [[!privateLinux]]);
+        }),
+      ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs()))),
+  );
+
+  it.effect("keeps the private Linux identity without writing a protocol handler", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        vi.stubEnv("T3MED_LINUX_PRIVATE", "1");
+        yield* Layer.build(
+          DesktopPreReadyPlatform.layer.pipe(
+            Layer.provide(Layer.succeed(HostProcess.Platform, "linux")),
+            Layer.provide(DesktopConfig.layerTest({ T3MED_LINUX_PRIVATE: "1" })),
+          ),
+        );
+        assert.deepEqual(setDesktopNameMock.mock.calls, [["com.arthamegayasa.t3med.desktop"]]);
+        assert.equal(writeFileSyncMock.mock.calls.length, 0);
+        assert.equal(mkdirSyncMock.mock.calls.length, 0);
+      }),
+    ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs()))),
+  );
 
   it.effect.each([
     { previousEntry: undefined, label: "missing" },
@@ -119,6 +184,7 @@ describe("DesktopPreReadyPlatform", () => {
               DesktopConfig.layerTest({
                 XDG_DATA_HOME: "/xdg",
                 APPIMAGE: "/Applications/current.AppImage",
+                T3CODE_HOME: " /home/alice/.t3-desktop ",
               }),
             ),
           ),
@@ -127,6 +193,7 @@ describe("DesktopPreReadyPlatform", () => {
         assert.equal(identity.desktopName, "com.t3tools.T3Code.desktop");
         assert.include(identity.desktopEntry ?? "", "Exec=/xdg/com.t3tools.T3Code/open-url %U");
         assert.include(identity.handler ?? "", "app='/Applications/current.AppImage'");
+        assert.include(identity.handler ?? "", "T3CODE_HOME='/home/alice/.t3-desktop'");
         assert.include(identity.desktopEntry ?? "", "Name=T3 Med");
         assert.include(identity.desktopEntry ?? "", "MimeType=x-scheme-handler/t3med;");
         assert.include(
@@ -183,4 +250,32 @@ describe("DesktopPreReadyPlatform", () => {
       ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
     },
   );
+
+  it.effect("keeps the .deb entry on the link a running instance registered", () => {
+    vi.stubEnv("VITE_DEV_SERVER_URL", "");
+    getSwitchValueMock.mockReturnValue("");
+    const execPath = process.execPath;
+    process.execPath = "/opt/T3 Code (Beta)/t3code";
+    readlinkSyncMock.mockReturnValue(process.execPath);
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        yield* Layer.build(
+          DesktopPreReadyPlatform.layer.pipe(
+            Layer.provide(Layer.succeed(HostProcess.Platform, "linux")),
+            Layer.provide(DesktopConfig.layerTest({ XDG_DATA_HOME: "/xdg" })),
+          ),
+        );
+        const entry = writeFileSyncMock.mock.calls.find(([path]) => path.endsWith(".desktop"))?.[1];
+        assert.include(String(entry), "Exec=/xdg/com.t3tools.T3Code/t3code %U");
+      }),
+    ).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          process.execPath = execPath;
+          vi.unstubAllEnvs();
+        }),
+      ),
+    );
+  });
 });

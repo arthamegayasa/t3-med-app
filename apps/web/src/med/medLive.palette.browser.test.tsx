@@ -3,13 +3,15 @@
  * (`CommandPalette.browser.test.tsx`), which looks the input up by a placeholder that names
  * projects. The intent still works; the palette finds no project.
  */
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import { render } from "../../test/render";
 import { openCommandPalette } from "../commandPaletteBus";
 import { useCommandPaletteStore } from "../commandPaletteStore";
+import { SidebarChromeFooter } from "../components/sidebar/SidebarChrome";
+import { SidebarProvider } from "../components/ui/sidebar";
 import { CommandPalette } from "../components/CommandPalette";
 import { LAST_USED_PROJECT_STORAGE_KEY } from "../hooks/useHandleNewThread";
 import { removeLocalStorageItem } from "../hooks/useLocalStorage";
@@ -23,12 +25,23 @@ const entities = vi.hoisted(() => ({
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
   useProjects: () => entities.projects,
-  useVisibleThreadShells: () => entities.threads,
-  useDelegatedUnderParent: () => new Set<string>(),
+  usePaletteThreadShells: () => entities.threads,
+  readVisibleThreadShells: () => entities.threads,
 }));
 
 const environmentId = EnvironmentId.make("local");
 const projectId = ProjectId.make("t3-med");
+
+it("keeps Settings in the Med sidebar without the annual Wrapped shortcut", async () => {
+  setup();
+  await using _screen = await render(
+    <SidebarProvider>
+      <SidebarChromeFooter isElectron={false} />
+    </SidebarProvider>,
+  );
+  await expect.element(page.getByRole("button", { name: "Settings" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Wrapped 2026" })).not.toBeInTheDocument();
+});
 
 function setup() {
   removeLocalStorageItem(LAST_USED_PROJECT_STORAGE_KEY);

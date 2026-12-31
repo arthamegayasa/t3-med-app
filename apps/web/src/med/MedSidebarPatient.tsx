@@ -3,7 +3,7 @@
  * upstream names the project, and its hover card adds the URN. Every row reads the one shared
  * answer of `useThreadPatientLink`; a thread with no patient shows nothing there.
  */
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import type { SidebarThreadSummary } from "../types";
 import { patientCheckout } from "./medHidden";

@@ -15,6 +15,7 @@ import { isElectron } from "../env";
 import { cn } from "../lib/utils";
 import type { EnvironmentQueryView } from "../state/query";
 import { useMedEnvironmentId } from "./medData";
+import { MED_ALPHA, T3MED } from "./t3med";
 import { MedLink } from "./MedLink";
 
 const ROW_CLASS = "flex min-h-9 items-center gap-3 px-2.5 py-1.5 text-sm";
@@ -47,8 +48,22 @@ function Root({
           </WorkspaceBreadcrumbItem>
         </WorkspaceBreadcrumb>
       </WorkspacePageHeader>
-      <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto">
-        <WorkspacePageContainer className="max-w-2xl gap-4">{children}</WorkspacePageContainer>
+      <div
+        data-med-sheet={T3MED ? "" : undefined}
+        className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto"
+      >
+        <WorkspacePageContainer
+          width={T3MED ? "expanded" : "readable"}
+          className={T3MED ? "gap-3 pt-3" : "max-w-2xl gap-4"}
+        >
+          {MED_ALPHA ? (
+            <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+              <span className="size-2 rounded-full bg-primary" />
+              T3 Med · Alpha 1 <span aria-hidden> / </span> Fictional patients only
+            </div>
+          ) : null}
+          {children}
+        </WorkspacePageContainer>
       </div>
     </SidebarInset>
   );

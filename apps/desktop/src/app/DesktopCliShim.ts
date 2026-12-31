@@ -169,7 +169,8 @@ export const launcherPath = (environment: DesktopEnvironment.DesktopEnvironment[
 
 export const install = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
-  if (!environment.isPackaged) return Option.none<string>();
+  // A direct server launcher would bypass the private profile supervisor.
+  if (!environment.isPackaged || environment.privateLinux) return Option.none<string>();
   const fs = yield* FileSystem.FileSystem;
   const path = environment.path;
   const windows = environment.platform === "win32";

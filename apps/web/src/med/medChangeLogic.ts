@@ -165,7 +165,9 @@ export function correctedLabel(
 /** A draft result as a list names it: test, result as written, unit and the day collected. */
 export function draftLabLabel(lab: MedDraftLab, today: string): string {
   const result = lab.unit === "" ? lab.valueText : `${lab.valueText} ${lab.unit}`;
-  return `${lab.testName} ${result}, ${formatDay(lab.collected, today)}`;
+  return [`${lab.testName} ${result}, ${formatDay(lab.collected, today)}`, lab.drawRef]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 export function draftPlanLabel(plan: MedDraftPlan, today: string): string {
@@ -220,7 +222,7 @@ export function planChangeOf(plan: MedPlan, form: PlanForm): FormOutcome<MedPlan
   if (title === "") return { problem: "The plan needs a title." };
   if (form.due === "") return { problem: "Choose a due date." };
   const change: MedPlanChange = {
-    ...(title === plan.title ? {} : { title }),
+    ...(form.title === plan.title || title === plan.title ? {} : { title }),
     ...(form.due === plan.due ? {} : { due: form.due }),
     ...(plan.status !== "done" || form.doneOn === "" || form.doneOn === plan.doneOn
       ? {}

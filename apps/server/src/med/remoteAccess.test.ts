@@ -8,10 +8,9 @@ import {
   AuthAccessTokenType,
   AuthEnvironmentBootstrapTokenType,
   AuthTokenExchangeGrantType,
-  EnvironmentHttpApi,
-  WS_METHODS,
-  WsRpcGroup,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
+import { WS_METHODS, WsRpcGroup } from "@t3tools/contracts/rpc";
 import * as MedContract from "@t3tools/contracts/med";
 import {
   MED_DESKTOP_SETTINGS_FILE,
@@ -22,7 +21,9 @@ import {
   normalizeMedRemoteAddress,
 } from "@t3tools/contracts/med";
 import * as Clock from "effect/Clock";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -33,13 +34,18 @@ import * as PlatformError from "effect/PlatformError";
 import * as Stream from "effect/Stream";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as TestClock from "effect/testing/TestClock";
-import { Etag, HttpPlatform, HttpRouter } from "effect/http";
+import * as Etag from "effect/http/Etag";
+import * as HttpPlatform from "effect/http/HttpPlatform";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as RpcTest from "effect/rpc/RpcTest";
+import { chromium } from "playwright-core";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as AuthHttp from "../auth/http.ts";
+import * as PairingGrantStore from "../auth/PairingGrantStore.ts";
 import * as RpcAuthorization from "../auth/RpcAuthorization.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
@@ -47,9 +53,13 @@ import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import { allowsPairedHttp } from "./pairedHttp.ts";
+import { localOpenSSL, makeLoopbackHttps } from "./loopbackHttps.testkit.ts";
 import * as MedDatabase from "./MedDatabase.ts";
+import * as MedRemoteAccess from "./MedRemoteAccess.ts";
 import * as MedHttp from "./http.ts";
 import * as PatientStore from "./PatientStore.ts";
+import { layerRemoteCredentials } from "./remoteCredentials.ts";
 
 const PORT = 3907;
 const DESKTOP_TOKEN = "desktop-bootstrap-token-of-this-test";
@@ -96,6 +106,8 @@ const startServer = Effect.fn("test.startMedServer")(function* (
     readonly mode?: ServerConfig.ServerConfig["Service"]["mode"];
     /** A disk that refuses to move a file into place. */
     readonly renameFails?: boolean;
+    readonly privateDesktop?: boolean;
+    readonly https?: boolean;
   } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -116,7 +128,7 @@ const startServer = Effect.fn("test.startMedServer")(function* (
   const layerAuth = EnvironmentAuth.layer.pipe(
     Layer.provide(ManagedPolicy.layerTest()),
     Layer.provide(SqlitePersistence.layerMemory),
-    Layer.provide(ServerSecretStore.layer),
+    Layer.provideMerge(ServerSecretStore.layer),
     Layer.provide(ServerEnvironment.layerIdentity),
     Layer.provide(layerConfig),
   );
@@ -151,8 +163,12 @@ const startServer = Effect.fn("test.startMedServer")(function* (
       ),
     ),
   );
+  const env = options.privateDesktop ? { T3MED_LINUX_PRIVATE: "1" } : {};
+  const provider = ConfigProvider.fromEnv({ env });
   const layerRoutes = Layer.mergeAll(
-    MedHttp.layer,
+    MedHttp.layer.pipe(
+      Layer.provide(Layer.succeed(MedHttp.ThreadLookup, { exists: () => Effect.succeed(false) })),
+    ),
     HttpApiBuilder.layer(AuthApi).pipe(
       Layer.provide(AuthHttp.layer),
       Layer.provide(AuthHttp.layerAuthenticatedAuth),
@@ -160,33 +176,32 @@ const startServer = Effect.fn("test.startMedServer")(function* (
   ).pipe(
     Layer.provide(
       PatientStore.layer.pipe(
-        Layer.provide(MedDatabase.layerFromPath(path.join(config.stateDir, "t3med.sqlite"))),
+        Layer.provideMerge(MedDatabase.layerFromPath(path.join(config.stateDir, "t3med.sqlite"))),
       ),
     ),
     Layer.provideMerge(Layer.succeedContext(services)),
+    Layer.provide(ConfigProvider.layer(provider)),
   );
   const { handler, dispose } = HttpRouter.toWebHandler(layerRoutes, { disableLogger: true });
   yield* Effect.addFinalizer(() => Effect.promise(dispose));
   const requestContext = Context.make(SecureRandom.SecureRandom, random).pipe(
+    Context.add(ConfigProvider.ConfigProvider, provider),
     // A request tells time by the server's clock; the default is the real one.
     options.clock === undefined ? (context) => context : Context.add(Clock.Clock, options.clock),
     Context.add(
       ServerSecretStore.ServerSecretStore,
-      ServerSecretStore.ServerSecretStore.of({
-        get: () => Effect.succeedNone,
-        set: () => Effect.void,
-        create: () => Effect.void,
-        getOrCreateRandom: () => Effect.die("Not used by these routes."),
-        remove: () => Effect.void,
-      }),
+      Context.get(services, ServerSecretStore.ServerSecretStore),
     ),
   );
 
+  const dispatch = (request: Request) => handler(request, requestContext);
+  const tls = options.https ? yield* makeLoopbackHttps(PUBLIC_HOST, dispatch) : undefined;
+  const overWire = tls?.transmit ?? dispatch;
   const send =
-    (origin: string, baseHeaders: Record<string, string>) =>
+    (origin: string, baseHeaders: Record<string, string>, transmit = dispatch) =>
     (route: string, call: Call = {}) =>
       Effect.promise(async (): Promise<Answer> => {
-        const response = await handler(
+        const response = await transmit(
           new Request(`${origin}${route}`, {
             method:
               call.method ?? (call.body === undefined && call.form === undefined ? "GET" : "POST"),
@@ -201,7 +216,6 @@ const startServer = Effect.fn("test.startMedServer")(function* (
                 ? {}
                 : { body: JSON.stringify(call.body) }),
           }),
-          requestContext,
         );
         const text = await response.text();
         let body: unknown = null;
@@ -226,7 +240,7 @@ const startServer = Effect.fn("test.startMedServer")(function* (
     "x-forwarded-proto": "https",
     "x-forwarded-for": "203.0.113.9",
   };
-  const remote = send(`http://${PUBLIC_HOST}`, remoteHeaders);
+  const remote = send(`http://${PUBLIC_HOST}`, remoteHeaders, overWire);
 
   const exchanged = yield* local("/oauth/token", {
     form: {
@@ -273,6 +287,7 @@ const startServer = Effect.fn("test.startMedServer")(function* (
   const auth = Context.get(services, EnvironmentAuth.EnvironmentAuth);
 
   return {
+    tls,
     local,
     remote,
     laptop,
@@ -333,6 +348,40 @@ const everyMedRoute = (
   );
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("med remote access", (it) => {
+  it("classifies every clinical endpoint without granting voice, access or host administration", () => {
+    for (const api of MED_APIS) {
+      HttpApi.reflect(api, {
+        onGroup: () => {},
+        onEndpoint: ({ group, endpoint }) => {
+          assert.strictEqual(
+            allowsPairedHttp(group.identifier, endpoint.identifier, endpoint.path),
+            group.identifier !== "remote",
+            endpoint.path,
+          );
+        },
+      });
+    }
+    const approved: string[] = [];
+    HttpApi.reflect(EnvironmentHttpApi, {
+      onGroup: () => {},
+      onEndpoint: ({ group, endpoint }) => {
+        if (allowsPairedHttp(group.identifier, endpoint.identifier, endpoint.path))
+          approved.push(endpoint.path);
+      },
+    });
+    assert.sameMembers(approved, [
+      "/api/auth/websocket-ticket",
+      "/api/projects",
+      "/api/orchestration/shell",
+      "/api/orchestration/threads/:threadId",
+      "/api/orchestration/threads/:threadId/transcript",
+      "/api/orchestration/threads/:threadId/bounded",
+      "/api/orchestration/threads/:threadId/history",
+    ]);
+    assert.isFalse(allowsPairedHttp("voice", "transcribe", "/api/voice/transcribe"));
+    assert.isFalse(allowsPairedHttp("patients", "newOperation", "/api/med/future"));
+  });
+
   it.effect("lists every med route, patient and remote, so none is left out below", () =>
     Effect.sync(() => {
       const exported: Array<unknown> = [...MED_APIS];
@@ -373,6 +422,304 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("med remote acces
         }
       }
     }),
+  );
+
+  it.effect("refuses forwarded requests and enabling access on the private desktop", () =>
+    Effect.gen(function* () {
+      const { local, remote, laptop, fs, settingsFile } = yield* startServer({
+        privateDesktop: true,
+      });
+      assert.strictEqual((yield* local("/api/med/remote", { headers: laptop })).status, 200);
+      assert.strictEqual((yield* remote("/api/med/remote", { headers: laptop })).status, 403);
+      for (const headers of [
+        { host: "other.example:3907" },
+        { "x-forwarded-for": "203.0.113.1" },
+        { "x-forwarded-host": "127.0.0.1:3907" },
+        { forwarded: "proto=https" },
+      ] as const) {
+        const result = yield* local("/api/med/remote", { headers: { ...laptop, ...headers } });
+        assert.strictEqual(result.status, 403);
+        assert.strictEqual(result.cacheControl, "no-store");
+      }
+      const set = yield* local("/api/med/remote", {
+        method: "PUT",
+        body: { address: PUBLIC_ORIGIN },
+        headers: laptop,
+      });
+      assert.isTrue(set.status >= 400 && set.status < 500);
+      assert.isFalse(yield* fs.exists(settingsFile));
+      yield* fs.writeFileString(
+        settingsFile,
+        JSON.stringify({ remote: { address: PUBLIC_ORIGIN, port: PORT } }),
+      );
+      const existing = yield* local("/api/med/remote", { headers: laptop });
+      assert.isNull(field(existing.body, "address"));
+      const link = yield* local("/api/med/remote/pairing-link", { body: {}, headers: laptop });
+      assert.isTrue(link.status >= 400 && link.status < 500);
+    }),
+  );
+
+  it.effect("starting a private Linux desktop invalidates existing Med access", () =>
+    Effect.gen(function* () {
+      const server = yield* startServer({ clock: yield* Clock.Clock });
+      const paired = yield* server.pair((yield* server.makeLink()).url);
+      assert.equal(paired.answer.status, 200);
+      const unused = yield* server.makeLink();
+      const auth = yield* EnvironmentAuth.make.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.fresh(layerRemoteCredentials),
+            ManagedPolicy.layerTest(),
+            ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3MED_LINUX_PRIVATE: "1" } })),
+          ).pipe(Layer.provideMerge(Layer.succeedContext(server.services))),
+        ),
+      );
+      assert.isEmpty(yield* auth.listPairingLinks());
+      assert.isFalse((yield* auth.listSessions()).some((s) => s.subject === MED_REMOTE_SUBJECT));
+      yield* auth
+        .createBrowserSession(tokenOf(unused.url), { deviceType: "desktop" })
+        .pipe(Effect.asVoid, Effect.flip);
+      yield* auth
+        .createPairingLink({ subject: MED_REMOTE_SUBJECT })
+        .pipe(Effect.asVoid, Effect.flip);
+      yield* auth.issueSession({ subject: MED_REMOTE_SUBJECT }).pipe(Effect.asVoid, Effect.flip);
+      yield* auth.withMedRemoteLock(({ issue }) => issue).pipe(Effect.asVoid, Effect.flip);
+      // Even a grant written by another authority after startup cannot open a session here.
+      const late = yield* server.makeLink();
+      yield* auth
+        .exchangeBootstrapCredentialForAccessToken(
+          tokenOf(late.url),
+          undefined,
+          { deviceType: "desktop" },
+          { proofKeyThumbprint: "test-key" },
+        )
+        .pipe(Effect.asVoid, Effect.flip);
+      assert.equal(
+        (yield* server.local("/api/med/patients", { headers: server.laptop })).status,
+        200,
+      );
+    }),
+  );
+
+  it.effect.runIf(localOpenSSL !== undefined)(
+    "keeps a real Chromium session across reloads on loopback HTTPS and refuses it after revocation",
+    () =>
+      Effect.gen(function* () {
+        const server = yield* startServer({ https: true });
+        const tls = server.tls;
+        if (!tls) return yield* Effect.die("Expected a local HTTPS fixture");
+        const url = (yield* server.makeLink()).url;
+        const browser = yield* Effect.acquireRelease(
+          Effect.promise(() =>
+            chromium.launch({
+              headless: true,
+              chromiumSandbox: true,
+              args: [
+                "--disable-background-networking",
+                "--no-proxy-server",
+                // Chromium trusts only this fixture's temporary public key. No OS trust changes.
+                "--ignore-certificate-errors-spki-list=" + tls.publicKeyPin,
+                "--host-resolver-rules=MAP " +
+                  PUBLIC_HOST +
+                  " 127.0.0.1:" +
+                  tls.port +
+                  ", MAP * ~NOTFOUND",
+              ],
+            }),
+          ),
+          (instance) => Effect.promise(() => instance.close()),
+        );
+        const page = yield* Effect.promise(() => browser.newPage({ serviceWorkers: "block" }));
+        const call = (path: string, body?: Record<string, unknown>) =>
+          Effect.promise(() =>
+            page.evaluate(
+              async (input) => {
+                // oxlint-disable-next-line effecttsgo/global-fetch -- This callback runs inside Chromium and must exercise its native cookie jar.
+                const response = await fetch(
+                  input.path,
+                  input.body === undefined
+                    ? {}
+                    : {
+                        method: "POST",
+                        headers: { "content-type": "application/json" },
+                        body: JSON.stringify(input.body),
+                      },
+                );
+                return response.status;
+              },
+              { path, body },
+            ),
+          );
+        yield* Effect.promise(async () => {
+          await page.route("**/*", (route) =>
+            new URL(route.request().url()).origin === PUBLIC_ORIGIN
+              ? route.continue()
+              : route.abort(),
+          );
+          await page.goto(PUBLIC_ORIGIN + "/__med_test");
+        });
+        assert.strictEqual(yield* call("/api/med/patients"), 401);
+        assert.strictEqual(
+          yield* call("/api/auth/browser-session", { credential: tokenOf(url) }),
+          200,
+        );
+        const cookies = yield* Effect.promise(() => page.context().cookies(PUBLIC_ORIGIN));
+        assert.isTrue(
+          cookies.some((cookie) => cookie.httpOnly && cookie.secure && cookie.sameSite === "Lax"),
+        );
+        assert.strictEqual(yield* Effect.promise(() => page.evaluate("document.cookie")), "");
+        yield* Effect.promise(() => page.reload());
+        assert.strictEqual(yield* call("/api/med/patients"), 200);
+        assert.strictEqual(
+          yield* call("/api/med/documents/inspect", {
+            files: [
+              {
+                name: "synthetic.txt",
+                mediaType: "text/plain",
+                dataBase64: btoa("Synthetic text"),
+              },
+            ],
+          }),
+          200,
+        );
+        assert.strictEqual(yield* call("/api/med/remote"), 403);
+        const stopped = yield* server.local("/api/med/remote", {
+          method: "PUT",
+          body: { address: null },
+          headers: server.laptop,
+        });
+        assert.strictEqual(stopped.status, 200);
+        assert.strictEqual(yield* call("/api/med/patients"), 401);
+      }),
+  );
+
+  it.effect.runIf(localOpenSSL !== undefined)(
+    "pairs over authenticated loopback TLS, reconnects, files a document, refuses stale edits and revokes both browsers",
+    () =>
+      Effect.gen(function* () {
+        const server = yield* startServer({ https: true });
+        const path = "/api/med/documents";
+        const pairing = (yield* server.makeLink()).url;
+        const first = yield* server.pair(pairing);
+        assert.strictEqual(first.answer.status, 200);
+        assert.match(first.answer.cookies[0]!, /;\s*Secure/i);
+        assert.strictEqual((yield* server.pair(pairing)).answer.status, 401);
+        const second = yield* server.pair((yield* server.makeLink()).url);
+        assert.strictEqual(second.answer.status, 200);
+        const headers = { origin: PUBLIC_ORIGIN, cookie: first.cookie };
+        const other = { origin: PUBLIC_ORIGIN, cookie: second.cookie };
+        const send = (route: string, body: unknown) => server.remote(route, { headers, body });
+        const files = [
+          {
+            name: "synthetic.txt",
+            mediaType: "text/plain",
+            dataBase64: btoa("Synthetic report 742"),
+          },
+        ];
+        const inspection = yield* send(path + "/inspect", { files });
+        assert.strictEqual(inspection.status, 200);
+        assert.strictEqual(inspection.cacheControl, "no-store");
+        const imported = yield* send(path, {
+          files,
+          title: "Synthetic report",
+          kind: "other",
+          summary: "",
+          date: "2026-12-09",
+          sourceVersion: textField(inspection.body, "sourceVersion"),
+          patientId: null,
+          patientVersion: null,
+          confirmed: true,
+          labs: [],
+        });
+        assert.strictEqual(imported.status, 200);
+        const confirmation = {
+          threadId: null,
+          threadVersion: null,
+          noteId: textField(imported.body, "noteId"),
+          noteVersion: textField(imported.body, "noteVersion"),
+          target: { create: { name: "Synthetic TLS", urn: "SY-0042" } },
+        };
+        assert.strictEqual(
+          (yield* send("/api/med/identity/confirm", { ...confirmation, confirmed: false })).status,
+          400,
+        );
+        const confirmed = yield* send("/api/med/identity/confirm", {
+          ...confirmation,
+          confirmed: true,
+        });
+        assert.strictEqual(confirmed.status, 200);
+        const patient = "/api/med/patients/" + textField(confirmed.body, "patientId");
+        const chart = yield* server.remote(patient, { headers: other });
+        assert.strictEqual(chart.status, 200);
+        const reviewVersion = textField(field(chart.body, "patient"), "reviewVersion");
+        const save = (client: Record<string, string>, name: string) =>
+          server.remote(patient, {
+            headers: client,
+            method: "PATCH",
+            body: { reviewVersion, name },
+          });
+        const saved = yield* Effect.all(
+          [save(headers, "Synthetic A"), save(other, "Synthetic B")],
+          { concurrency: 2 },
+        );
+        assert.deepStrictEqual(saved.map((answer) => answer.status).toSorted(), [200, 409]);
+        const accepted = saved.find((answer) => answer.status === 200)!;
+        const reopened = yield* server.remote(patient, { headers });
+        assert.strictEqual(
+          textField(field(reopened.body, "patient"), "name"),
+          textField(accepted.body, "name"),
+        );
+        assert.strictEqual((yield* server.remote("/api/med/remote", { headers })).status, 403);
+        assert.strictEqual(
+          (yield* server.local("/api/med/remote", {
+            method: "PUT",
+            body: { address: null },
+            headers: server.laptop,
+          })).status,
+          200,
+        );
+        for (const client of [headers, other]) {
+          const refused = yield* server.remote(patient, { headers: client });
+          assert.strictEqual(refused.status, 401);
+          assert.strictEqual(refused.cacheControl, "no-store");
+        }
+      }),
+  );
+
+  it.effect(
+    "allows a paired browser to reconnect to chat but refuses media tickets and raw media upgrades",
+    () =>
+      Effect.gen(function* () {
+        const server = yield* startServer();
+        const { cookie } = yield* server.pair((yield* server.makeLink()).url);
+        const headers = { origin: PUBLIC_ORIGIN, cookie };
+        const ticket = (suffix: string) =>
+          server.remote("/api/auth/websocket-ticket" + suffix, { method: "POST", headers });
+        assert.strictEqual((yield* ticket("")).status, 200);
+        assert.strictEqual((yield* ticket("/rpc")).status, 200);
+        const refused = yield* ticket("/media");
+        assert.strictEqual(refused.status, 403);
+        assert.strictEqual(refused.cacheControl, "no-store");
+        const media = yield* server.local("/api/auth/websocket-ticket/media", {
+          method: "POST",
+          headers: server.laptop,
+        });
+        assert.strictEqual(media.status, 200);
+        const request = HttpServerRequest.fromWeb(
+          new Request(PUBLIC_ORIGIN + "/media", {
+            headers: { ...headers, host: PUBLIC_HOST, "x-forwarded-proto": "https" },
+          }),
+        );
+        assert.strictEqual(
+          (yield* server.onServerClock(server.auth.authenticateWebSocketUpgrade(request, "rpc")))
+            .subject,
+          MED_REMOTE_SUBJECT,
+        );
+        const denied = yield* server
+          .onServerClock(server.auth.authenticateWebSocketUpgrade(request, "media"))
+          .pipe(Effect.flip);
+        assert.strictEqual(denied._tag, "ServerAuthInvalidCredentialError");
+      }),
   );
 
   it.effect("makes a one-time link on the public address, with the remote scopes and no more", () =>
@@ -429,7 +776,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("med remote acces
       // A change reaches the store: no such patient, and not "forbidden".
       const change = yield* server.remote("/api/med/patients/no-such-patient", {
         method: "PATCH",
-        body: { diagnoses: "Migraine" },
+        body: { reviewVersion: "missing", diagnoses: "Migraine" },
         headers: browser,
       });
       assert.strictEqual(change.status, 404);
@@ -767,6 +1114,152 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("med remote acces
       );
       // Only the call its scopes cover reached a handler.
       assert.deepStrictEqual(handled, [WS_METHODS.serverProbe]);
+    }),
+  );
+
+  it.effect("a link requested during the last write of Turn off cannot use the old address", () =>
+    Effect.gen(function* () {
+      const { services, makeLink, auth, fs, settingsFile, onServerClock } = yield* startServer();
+      yield* makeLink();
+      const saving = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      // Keep reads synchronous while the rename is paused, so the racing fiber either
+      // takes the old snapshot or waits for the address change before it reads.
+      const before = yield* fs.readFileString(settingsFile);
+      let pending = true;
+      const access = yield* MedRemoteAccess.MedRemoteAccess.pipe(
+        Effect.provide(MedRemoteAccess.layer),
+        Effect.provide(
+          services.pipe(
+            Context.add(FileSystem.FileSystem, {
+              ...fs,
+              readFileString: (path) =>
+                Effect.suspend(() => (pending ? Effect.succeed(before) : fs.readFileString(path))),
+              rename: (from, to) =>
+                Deferred.succeed(saving, undefined).pipe(
+                  Effect.andThen(Deferred.await(resume)),
+                  Effect.andThen(fs.rename(from, to)),
+                  Effect.tap(() =>
+                    Effect.sync(() => {
+                      pending = false;
+                    }),
+                  ),
+                ),
+            }),
+          ),
+        ),
+      );
+      const off = yield* Effect.forkChild(onServerClock(access.setAddress(null)));
+      yield* Deferred.await(saving);
+      const mint = yield* onServerClock(access.createPairingLink).pipe(
+        Effect.match({ onFailure: (error) => error._tag, onSuccess: () => "issued" }),
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* Deferred.succeed(resume, undefined);
+      assert.isNull((yield* Fiber.join(off)).address);
+      assert.equal(yield* Fiber.join(mint), "MedRefusedError");
+      assert.isEmpty(yield* onServerClock(auth.listPairingLinks()));
+    }),
+  );
+
+  it.effect.each(["cookie", "bearer", "non-Med"])(
+    "applies Turn off only to Med when a %s exchange spends a link during revocation",
+    (method) =>
+      Effect.gen(function* () {
+        const { services, makeLink } = yield* startServer({ clock: yield* Clock.Clock });
+        const old = yield* makeLink();
+        const grants = Context.get(services, PairingGrantStore.PairingGrantStore);
+        const revoking = yield* Deferred.make<void>();
+        const spent = yield* Deferred.make<void>();
+        const resume = yield* Deferred.make<void>();
+        // Pause after the real SQLite listing, then let the exchange spend the listed
+        // credential. Hold its result until the revoker has also swept sessions.
+        const auth = yield* EnvironmentAuth.make.pipe(
+          Effect.provide(Layer.fresh(layerRemoteCredentials)),
+          Effect.provideService(PairingGrantStore.PairingGrantStore, {
+            ...grants,
+            revoke: (id) =>
+              Deferred.succeed(revoking, undefined).pipe(
+                Effect.andThen(Deferred.await(spent)),
+                Effect.andThen(grants.revoke(id)),
+              ),
+            consume: (credential, input) =>
+              grants.consume(credential, input).pipe(
+                Effect.tap(() => Deferred.succeed(spent, undefined)),
+                Effect.tap(() => Deferred.await(resume)),
+              ),
+          }),
+          Effect.provide(ManagedPolicy.layerTest()),
+          Effect.provide(services),
+        );
+        const access = yield* MedRemoteAccess.MedRemoteAccess.pipe(
+          Effect.provide(MedRemoteAccess.layer),
+          Effect.provideService(EnvironmentAuth.EnvironmentAuth, auth),
+          Effect.provide(services),
+        );
+        const token =
+          method === "non-Med"
+            ? (yield* auth.issuePairingCredential()).credential
+            : tokenOf(old.url);
+        const off = yield* Effect.forkChild(access.setAddress(null));
+        yield* Effect.raceFirst(
+          Deferred.await(revoking),
+          Fiber.join(off).pipe(Effect.andThen(Effect.die("No link to revoke"))),
+        );
+        const client = { deviceType: "desktop" } as const;
+        const exchange =
+          method === "cookie"
+            ? auth.createBrowserSession(token, client).pipe(Effect.asVoid)
+            : auth
+                .exchangeBootstrapCredentialForAccessToken(token, undefined, client)
+                .pipe(Effect.asVoid);
+        const result = yield* Effect.forkChild(Effect.result(exchange));
+        yield* Effect.raceFirst(
+          Fiber.join(off),
+          Fiber.join(result).pipe(Effect.andThen(Effect.die("Exchange did not pause"))),
+        );
+        yield* Deferred.succeed(resume, undefined);
+        const outcome = yield* Fiber.join(result);
+        assert.equal(
+          outcome._tag === "Failure" ? outcome.failure._tag : "issued",
+          method === "non-Med" ? "issued" : "ServerAuthInvalidCredentialError",
+        );
+        assert.isEmpty(yield* auth.listPairingLinks());
+        assert.isFalse((yield* auth.listSessions()).some((s) => s.subject === MED_REMOTE_SUBJECT));
+      }),
+  );
+
+  it.effect("replacing the address signs out old devices and voids unused links", () =>
+    Effect.gen(function* () {
+      const server = yield* startServer({ clock: yield* Clock.Clock });
+      const paired = yield* server.pair((yield* server.makeLink()).url);
+      const device = yield* server.auth.exchangeBootstrapCredentialForAccessToken(
+        tokenOf((yield* server.makeLink()).url),
+        undefined,
+        { deviceType: "desktop" },
+        { proofKeyThumbprint: "test-key" },
+      );
+      assert.equal(device.token_type, "DPoP");
+      const unused = yield* server.makeLink();
+      const replace = yield* server.local("/api/med/remote", {
+        method: "PUT",
+        body: { address: "https://new.example.com" },
+        headers: server.laptop,
+      });
+      assert.equal(replace.status, 200);
+      assert.equal((yield* server.pair(unused.url)).answer.status, 401);
+      const read = yield* server.remote("/api/med/patients", {
+        headers: { cookie: paired.cookie },
+      });
+      assert.equal(read.status, 401);
+      assert.isFalse(
+        (yield* server.auth.listSessions()).some((s) => s.subject === MED_REMOTE_SUBJECT),
+      );
+      const link = yield* server.local("/api/med/remote/pairing-link", {
+        body: {},
+        headers: server.laptop,
+      });
+      assert.equal(new URL(textField(link.body, "url")).origin, "https://new.example.com");
     }),
   );
 

@@ -71,12 +71,16 @@ const writeDefaultSettingsFile = (settingsPath: string): void => {
   } catch {}
 };
 
-/** Adds the patient workspace to the Windows backend's start. */
+/** Adds the patient workspace to the primary backend start. */
 export const medPrimaryStart = Effect.fn("med.desktop.primaryStart")(function* (
   config: DesktopBackendStartConfig,
 ) {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const env = yield* HostProcess.Environment;
+  if (environment.privateLinux) {
+    const workspace = nonEmpty(env[WORKSPACE_ENV]);
+    return withMedWorkspace(config, workspace && isDirectory(workspace) ? workspace : undefined);
+  }
   const settingsPath = NodePath.join(environment.stateDir, MED_DESKTOP_SETTINGS_FILE);
   const settingsFile = readSettingsFile(settingsPath);
   if (settingsFile === undefined) writeDefaultSettingsFile(settingsPath);

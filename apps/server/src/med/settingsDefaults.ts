@@ -3,7 +3,8 @@
  * that does not say gets these; what the doctor chooses is written to the file and wins.
  * Upstream's own defaults are untouched (`DEFAULT_SERVER_SETTINGS`).
  */
-import { DEFAULT_SERVER_SETTINGS, type RuntimeMode, type ServerSettings } from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
+import { type RuntimeMode } from "@t3tools/contracts/providerPolicy";
 
 import type { ManagedSettings } from "../policy/managedSettings.ts";
 

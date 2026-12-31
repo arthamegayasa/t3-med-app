@@ -48,11 +48,17 @@ describe("an ACP agent's permission request in a thread that asks", () => {
   });
 
   it("still asks for every other call", () => {
+    // The upstream reader recognizes the proxy even for tools outside its own inventory.
+    const proxyCommand = call(
+      "other",
+      'acp-mcp-call tool_call {"name":"patient_file","arguments":{}}',
+    );
     const stillAsks: ReadonlyArray<AcpToolCallState | undefined> = [
       // Upstream's own tools on the same server, and a patient tool's name on another server.
       mcpCall("t3-code", "terminal_run"),
       mcpCall("t3-code", "preview_open"),
       mcpCall("clinic-records", "patient_file"),
+      mcpCall("t3-code-direct", "patient_file"),
       // A shell command, a file write and a web fetch are not MCP calls at all.
       call("execute", "rm -rf notes"),
       call("edit", "Write notes.md"),
@@ -67,14 +73,13 @@ describe("an ACP agent's permission request in a thread that asks", () => {
         command: "rm -rf notes; acp-mcp-call patient_file {}",
       },
       call("other", "acp-mcp-call patient_file {}"),
+      proxyCommand,
       { ...mcpCall("t3-code", "patient_file"), kind: "execute" },
       { ...mcpCall("t3-code", "patient_file"), command: "patient_file" },
       // A request for a call the adapter never saw.
       undefined,
     ];
-    // Upstream's own reader does name the command-line form as the app's tool, which is why
-    // the decision does not go through it.
-    expect(extractMcpToolCallIdentity(call("other", "acp-mcp-call patient_file {}"))).toEqual({
+    expect(extractMcpToolCallIdentity(proxyCommand)).toEqual({
       server: "t3-code",
       tool: "patient_file",
       input: {},

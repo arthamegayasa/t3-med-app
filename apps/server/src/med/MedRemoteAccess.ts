@@ -7,7 +7,6 @@ import {
   MED_DESKTOP_SETTINGS_FILE,
   MED_REMOTE_ADDRESS_RULE,
   MED_REMOTE_CLIENT_SCOPES,
-  MED_REMOTE_SUBJECT,
   MedRefusedError,
   type MedRemoteAccess as MedRemoteAccessState,
   type MedRemotePairingLink,
@@ -26,9 +25,7 @@ import * as Schema from "effect/Schema";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
-
-/** How a paired browser is named in the list of clients. */
-const MED_REMOTE_CLIENT_LABEL = "Remote browser";
+import { privateDesktop } from "./privateDesktop.ts";
 
 const MED_UNREADABLE_SETTINGS = `The address was not saved: ${MED_DESKTOP_SETTINGS_FILE} in T3 Med's data folder is not valid JSON. Correct that file, or delete it, then save the address again.`;
 
@@ -68,6 +65,9 @@ const settingsText = (settings: Record<string, unknown>): string =>
 
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
+  const localOnly = yield* privateDesktop;
+  const disabled = () =>
+    new MedRefusedError({ reason: "Remote access is disabled for this private desktop." });
   const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -98,9 +98,9 @@ const make = Effect.gen(function* () {
     );
 
   const describe = (remote: MedRemoteSetting): MedRemoteAccessState => ({
-    address: remote.address,
+    address: localOnly ? null : remote.address,
     port: config.port,
-    keptPort: remote.address === null ? null : remote.port,
+    keptPort: localOnly || remote.address === null ? null : remote.port,
   });
 
   const read: MedRemoteAccess["Service"]["read"] = readText.pipe(
@@ -108,32 +108,18 @@ const make = Effect.gen(function* () {
     Effect.withSpan("MedRemoteAccess.read"),
   );
 
-  // Links first, so none can still be opened while the sessions go. Upstream closes a revoked
-  // session's open connections itself.
-  const revokeRemoteClients = Effect.gen(function* () {
-    const links = yield* serverAuth.listPairingLinks();
-    yield* Effect.forEach(
-      links.filter((link) => link.subject === MED_REMOTE_SUBJECT),
-      (link) => serverAuth.revokePairingLink(link.id),
-      { discard: true },
-    );
-    const sessions = yield* serverAuth.listSessions();
-    yield* Effect.forEach(
-      sessions.filter((session) => session.subject === MED_REMOTE_SUBJECT),
-      (session) => serverAuth.revokeSession(session.sessionId),
-      { discard: true },
-    );
-  });
-
-  const setAddress: MedRemoteAccess["Service"]["setAddress"] = Effect.fn(
-    "MedRemoteAccess.setAddress",
-  )(function* (input) {
+  // Runs under the public setAddress span and the shared Med lock.
+  const updateAddress = Effect.fnUntraced(function* (
+    input: string | null,
+    revoke: Effect.Effect<void, EnvironmentAuth.ServerAuthInternalError>,
+  ) {
+    if (localOnly && input !== null) return yield* disabled();
     const address = input === null ? null : normalizeMedRemoteAddress(input);
     if (address === undefined) {
       return yield* new MedRefusedError({ reason: MED_REMOTE_ADDRESS_RULE });
     }
     // Before the file: a failure here leaves remote access visibly on, to be turned off again.
-    if (address === null) yield* revokeRemoteClients;
+    if (address === null) yield* revoke;
     const text = yield* readText;
     const settings = text === undefined ? {} : parseMedDesktopSettings(text);
     if (settings === undefined) {
@@ -142,13 +128,14 @@ const make = Effect.gen(function* () {
       // Writing would drop whatever else the file holds, the workspace folder among it.
       return yield* new MedRefusedError({ reason: MED_UNREADABLE_SETTINGS });
     }
+    const previous = parseMedRemoteSetting(text ?? "");
+    if (address !== null && address !== previous.address) yield* revoke;
     const { remote: _previous, ...rest } = settings;
     // A port once kept stays kept, through turning off and through a start that fell back to
     // another: the tunnel points at it. Only the desktop app picks a port at each start, so
     // only under it is this server's port one to keep.
     const port =
-      parseMedRemoteSetting(text ?? "").port ??
-      (address !== null && config.mode === "desktop" ? config.port : null);
+      previous.port ?? (address !== null && config.mode === "desktop" ? config.port : null);
     const remote = {
       ...(address === null ? {} : { address }),
       ...(port === null ? {} : { port }),
@@ -160,37 +147,43 @@ const make = Effect.gen(function* () {
     return describe({ address, port });
   });
 
-  const createPairingLink: MedRemoteAccess["Service"]["createPairingLink"] = Effect.gen(
-    function* () {
-      const { address } = parseMedRemoteSetting((yield* readText) ?? "");
-      if (address === null) {
-        return yield* new MedRefusedError({
-          reason: "Set the public address before making a link.",
-        });
-      }
-      // The subject is how a session paired through this link is told from any other.
-      const issued = yield* serverAuth
-        .createPairingLink({
-          scopes: MED_REMOTE_CLIENT_SCOPES,
-          subject: MED_REMOTE_SUBJECT,
-          label: MED_REMOTE_CLIENT_LABEL,
-        })
-        .pipe(
+  const createPairingLink = serverAuth
+    .withMedRemoteLock(({ issue }) =>
+      Effect.gen(function* () {
+        if (localOnly) return yield* disabled();
+        const { address } = parseMedRemoteSetting((yield* readText) ?? "");
+        if (address === null) {
+          return yield* new MedRefusedError({
+            reason: "Set the public address before making a link.",
+          });
+        }
+        const issued = yield* issue.pipe(
           Effect.catchTags({
+            ServerAuthInvalidCredentialError: () =>
+              Effect.fail(
+                new MedRefusedError({ reason: "Cannot create a link for this session." }),
+              ),
             ManagedPolicyRefusedError: (error) =>
               Effect.fail(new MedRefusedError({ reason: error.message })),
           }),
         );
-      return {
-        id: issued.id,
-        url: medRemotePairingUrl(address, issued.credential),
-        expiresAt: issued.expiresAt,
-        scopes: [...MED_REMOTE_CLIENT_SCOPES],
-      };
-    },
-  ).pipe(Effect.withSpan("MedRemoteAccess.createPairingLink"));
+        return {
+          id: issued.id,
+          url: medRemotePairingUrl(address, issued.credential),
+          expiresAt: issued.expiresAt,
+          scopes: [...MED_REMOTE_CLIENT_SCOPES],
+        };
+      }),
+    )
+    .pipe(Effect.withSpan("MedRemoteAccess.createPairingLink"));
 
-  return MedRemoteAccess.of({ read, setAddress, createPairingLink });
+  return MedRemoteAccess.of({
+    read: serverAuth.withMedRemoteLock(() => read),
+    setAddress: Effect.fn("MedRemoteAccess.setAddress")((input: string | null) =>
+      serverAuth.withMedRemoteLock(({ revoke }) => updateAddress(input, revoke)),
+    ),
+    createPairingLink,
+  });
 });
 
 export const layer = Layer.effect(MedRemoteAccess, make);

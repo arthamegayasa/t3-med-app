@@ -1,11 +1,13 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
-import { HttpClient, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -245,6 +247,39 @@ describe("ModelManifest service", () => {
         }),
       ),
     ),
+  );
+
+  it.effect(
+    "keeps the cached model catalog offline on private desktop even when updates are enabled",
+    () =>
+      Effect.gen(function* () {
+        const manifest = yield* ModelManifest.make;
+        assert.deepStrictEqual(yield* manifest.refresh, REMOTE_MANIFEST);
+        let fetches = 0;
+        const offline = yield* ModelManifest.make.pipe(
+          Effect.provide(
+            Layer.merge(
+              ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3MED_LOOPBACK_ONLY: "1" } })),
+              layerHttpClient(() => {
+                fetches++;
+                return Response.json(REMOTE_MANIFEST);
+              }),
+            ),
+          ),
+        );
+        assert.deepStrictEqual(yield* offline.forceRefresh, REMOTE_MANIFEST);
+        assert.deepStrictEqual(yield* offline.refreshOnDemand, REMOTE_MANIFEST);
+        assert.strictEqual(fetches, 0);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix: "model-manifest-private-test",
+            response: () => Response.json(REMOTE_MANIFEST),
+            settings: { enableProviderUpdateChecks: true },
+          }),
+        ),
+      ),
   );
 
   it.effect("does not fetch when provider update checks are disabled", () =>

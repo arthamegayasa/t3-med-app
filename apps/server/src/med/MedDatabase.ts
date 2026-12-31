@@ -19,6 +19,14 @@ import Migration0002 from "./Migrations/002_ThreadPatientsByPatient.ts";
 import Migration0003 from "./Migrations/003_Corrections.ts";
 import Migration0004 from "./Migrations/004_WaysBack.ts";
 import Migration0005 from "./Migrations/005_ReviewVersions.ts";
+import Migration0006 from "./Migrations/006_Identity.ts";
+import Migration0007 from "./Migrations/007_LabViews.ts";
+import Migration0008 from "./Migrations/008_Timeline.ts";
+import Migration0009 from "./Migrations/009_ClinicalAudit.ts";
+import Migration0010 from "./Migrations/010_Documents.ts";
+import Migration0011 from "./Migrations/011_LabBaselineLookup.ts";
+import Migration0012 from "./Migrations/012_VerifiedBaseline.ts";
+import Migration0013 from "./Migrations/013_LabDrawReference.ts";
 
 export class MedDatabaseOpenError extends Schema.TaggedError<MedDatabaseOpenError>()(
   "MedDatabaseOpenError",
@@ -40,6 +48,14 @@ const runMigrations = Migrator.make({})({
     "3_Corrections": Migration0003,
     "4_WaysBack": Migration0004,
     "5_ReviewVersions": Migration0005,
+    "6_Identity": Migration0006,
+    "7_LabViews": Migration0007,
+    "8_Timeline": Migration0008,
+    "9_ClinicalAudit": Migration0009,
+    "10_Documents": Migration0010,
+    "11_LabBaselineLookup": Migration0011,
+    "12_VerifiedBaseline": Migration0012,
+    "13_LabDrawReference": Migration0013,
   }),
   table: "t3med_migrations",
 });

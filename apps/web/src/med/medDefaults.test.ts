@@ -1,8 +1,5 @@
-import {
-  DEFAULT_SERVER_SETTINGS as UPSTREAM_SETTINGS,
-  EnvironmentId,
-  ProjectId,
-} from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS as UPSTREAM_SETTINGS } from "@t3tools/contracts/settings";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { describe, expect, it } from "vite-plus/test";
 

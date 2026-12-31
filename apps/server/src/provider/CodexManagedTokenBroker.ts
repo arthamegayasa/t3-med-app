@@ -4,7 +4,8 @@ import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeCrypto from "node:crypto";
-import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -14,6 +15,8 @@ import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { privateDesktop } from "../med/privateDesktop.ts";
+import { privateProviderReason } from "../med/privateProviders.ts";
 import { makeCodexChatGptAuth } from "./CodexChatGptAuth.ts";
 import * as Protocol from "./CodexManagedTokenProtocol.ts";
 
@@ -208,6 +211,12 @@ const acquireListener = Effect.gen(function* () {
   return { endpoint: owned.endpoint, awaitIdle: FiberSet.awaitEmpty(jobs) };
 });
 const make = Effect.gen(function* () {
+  if (yield* privateDesktop) {
+    return CodexManagedTokenBroker.of({
+      endpoint: Effect.fail(new BrokerStartError({ cause: privateProviderReason })),
+      awaitIdle: Effect.void,
+    });
+  }
   const scope = yield* Scope.fork(yield* Effect.scope);
   const acquired = yield* acquireListener.pipe(Scope.provide(scope), Effect.result);
   if (acquired._tag === "Failure") {

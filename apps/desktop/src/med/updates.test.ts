@@ -93,7 +93,7 @@ describe("a found update", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
-  it.effect("leaves a newer release found at the restart to upstream's own download", () => {
+  it.effect("restarts with the confirmed download even if another version is published", () => {
     let newerPublished = false;
     const harness: ReturnType<typeof makeHarness> = makeHarness({
       appVersion: "2026.11.1",
@@ -114,14 +114,16 @@ describe("a found update", () => {
         yield* settle;
         assert.equal(harness.downloadCount(), 1);
 
-        // The doctor restarts hours later; upstream's install checks again and finds 2026.11.3.
+        // A newer feed must not silently replace the version in the confirmation dialog.
         newerPublished = true;
-        const result = yield* updates.install;
+        const checks = harness.checkCount();
+        const result = yield* updates.installPrepared("2026.11.2");
         yield* offered;
         assert.isTrue(result.accepted);
-        assert.equal(harness.downloadCount(), 2);
+        assert.equal(harness.checkCount(), checks);
+        assert.equal(harness.downloadCount(), 1);
         assert.equal(harness.quitAndInstalls(), 1);
-        assert.equal((yield* updates.getState).downloadedVersion, "2026.11.3");
+        assert.equal((yield* updates.getState).downloadedVersion, "2026.11.2");
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
@@ -189,6 +191,28 @@ describe("where an update comes from", () => {
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
+
+  it.effect(
+    "requires a stopped-state upgrade in private Linux even if an update feed is supplied",
+    () => {
+      const harness = makeHarness({
+        platform: "linux",
+        packageType: "deb",
+        policy: medUpdatePolicy(DesktopUpdatePolicy.unmanagedUpdatePolicy, true),
+      });
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const { updates, installsOnQuit } = yield* configured(harness);
+          assert.isFalse((yield* updates.getState).enabled);
+          assert.isFalse((yield* updates.check("menu")).checked);
+          assert.deepEqual(harness.feedUrls(), []);
+          assert.equal(harness.checkCount(), 0);
+          assert.equal(harness.downloadCount(), 0);
+          assert.deepEqual(installsOnQuit, []);
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    },
+  );
 
   it.effect("stops updates if an administrator requires another feed", () => {
     const harness = makeHarness({

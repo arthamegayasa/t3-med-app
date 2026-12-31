@@ -1,11 +1,12 @@
 # T3 Med
 
-T3 Med is an **unofficial fork of [T3 Code](https://github.com/pingdotgg/t3code)** for a neurologist's Windows desktop. It keeps patient records, results and follow-up plans alongside conversations with the doctor's chosen agents. T3 Tools, Inc. does not maintain or endorse this project.
+T3 Med is an **unofficial fork of [T3 Code](https://github.com/pingdotgg/t3code)** for a neurologist's desktop. It keeps patient records, results and follow-up plans alongside conversations with the doctor's chosen agents. T3 Tools, Inc. does not maintain or endorse this project.
 
 - **A personal project.** One doctor builds T3 Med for their own use, on top of T3 Code by [pingdotgg](https://github.com/pingdotgg/t3code). Nearly everything here is their work: thank you.
 - **No warranty, not a medical device.** T3 Med comes with no warranty, is not a medical device, and is not offered for clinical use by anyone else. The installer is not code-signed, so Windows warns before it runs.
-- **No patient data.** This repository holds no patient data. The app keeps patient data only on the user's own machine, in `~/.t3med`, and has no server of its own. What is typed into a chat goes to the AI provider the user signed in to, as in T3 Code.
-- **Getting it.** The Windows installer is on the [latest release](https://github.com/arthamegayasa/t3-med-app/releases/latest). An installed copy updates itself from these releases.
+- **Source based on T3 Code v0.1.18.** The Linux test package remains local and unreleased. Use synthetic records only. Start with the [Indonesian operator guide](./docs/t3-med/PANDUAN.md), [Linux package notes](./docs/t3-med/LINUX.md) and [recovery guide](./docs/t3-med/RECOVERY.md).
+- **Data and access.** A local service manages the selected profile. The private Linux launcher restricts remote access and provider activity. Profile authentication and encrypted backups leave the live database unencrypted. Other builds may send chat content to the configured provider. Keep real patient data out of source, tests and this candidate. See the [privacy review](./docs/t3-med/PRIVACY-REVIEW.md).
+- **Windows distribution.** The [Windows release channel](https://github.com/arthamegayasa/t3-med-app/releases/latest) is separate from local Linux testing.
 - **What differs from T3 Code** is recorded in [docs/t3-med/FORK.md](./docs/t3-med/FORK.md).
 - **Licence.** T3 Code's [MIT licence](./LICENSE) is kept as it is, and T3 Med's changes are under the same licence.
 
@@ -40,7 +41,7 @@ Everything below is T3 Code's README as its authors wrote it. Its download links
 
 T3 Code runs the coding agents on your machine and gives them one fast interface. Start a thread at your desk, then approve the next step from your phone.
 
-It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, and any [ACP](./docs/user/providers-acp.md) agent. If an agent is set up on your computer, T3 Code can control it.
+It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, GitHub Copilot, and any [ACP](./docs/user/providers-acp.md) agent. If an agent is set up on your computer, T3 Code can control it.
 
 ## What you get
 

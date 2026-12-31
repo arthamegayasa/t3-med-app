@@ -1,6 +1,7 @@
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { medAppUserModelId } from "../med/identity.ts";
 
 import {
   DEFAULT_LINUX_PASSWORD_STORE,
@@ -26,12 +27,20 @@ type EarlyLinuxElectronOptionsInput = EarlyDesktopSettingsInput;
 
 export interface EarlyLinuxElectronOptions {
   readonly isDevelopment: boolean;
+  readonly privateLinux?: boolean;
   readonly linuxDesktopEntryName: string;
   readonly passwordStore: LinuxPasswordStoreSwitch | null;
 }
 
-export const resolveLinuxDesktopEntryName = (isDevelopment: boolean): string =>
-  isDevelopment ? "com.t3tools.T3Code.Development.desktop" : "com.t3tools.T3Code.desktop";
+export const resolveLinuxDesktopEntryName = (
+  isDevelopment: boolean,
+  privateLinux = false,
+): string =>
+  privateLinux
+    ? `${medAppUserModelId(isDevelopment)}.desktop`
+    : isDevelopment
+      ? "com.t3tools.T3Code.Development.desktop"
+      : "com.t3tools.T3Code.desktop";
 
 const trimNonEmpty = (value: string | undefined): string | null => {
   const trimmed = value?.trim();
@@ -46,7 +55,7 @@ const EarlyDesktopSettingsJson = fromLenientJson(
 const decodeEarlyDesktopSettingsJson = Schema.decodeSync(EarlyDesktopSettingsJson);
 
 const isDevelopmentEnvironment = (env: NodeJS.ProcessEnv): boolean =>
-  trimNonEmpty(env.VITE_DEV_SERVER_URL) !== null;
+  trimNonEmpty(env.T3MED_LINUX_PRIVATE) !== "1" && trimNonEmpty(env.VITE_DEV_SERVER_URL) !== null;
 
 function resolveEarlyDesktopSettingsPath(input: {
   readonly env: NodeJS.ProcessEnv;
@@ -84,6 +93,9 @@ const WAYLAND_COLOR_MANAGER_FEATURE = "WaylandWpColorManagerV1";
 // Chromium 152 copies a whole font file into shared memory for every variable-font instance
 // it serves (Noto CJK collections are 30-55 MiB each); the legacy font path shares the file.
 const FONT_DATA_SERVICE_FEATURE = "FontDataServiceLinux";
+// Electron 44 leaves the signal behind a WebAssembly trap unhandled on Linux, which kills the page
+// (electron/electron#56025, fixed in 46). Without this feature V8 checks bounds in code instead.
+const WASM_TRAP_HANDLER_FEATURE = "WebAssemblyTrapHandler";
 
 const featureListNames = (value: string | null): ReadonlyArray<string> =>
   (value ?? "").split(",").flatMap((entry) => entry.trim().match(/^\*?([^<:]+)/)?.[1] ?? []);
@@ -136,6 +148,7 @@ export function resolveLinuxDisableFeaturesSwitch(input: {
   const disabled = featureListNames(input.disableFeatures);
   const additions = [
     FONT_DATA_SERVICE_FEATURE,
+    WASM_TRAP_HANDLER_FEATURE,
     ...(input.ozonePlatform === "wayland" &&
     isHyprlandSession(input.env) &&
     hasBrokenColorManager(input.readHyprctlVersionJson)
@@ -152,10 +165,12 @@ export function resolveEarlyLinuxElectronOptions(
   input: EarlyLinuxElectronOptionsInput,
 ): EarlyLinuxElectronOptions {
   const preference = resolveEarlyLinuxPasswordStorePreference(input);
+  const privateLinux = trimNonEmpty(input.env.T3MED_LINUX_PRIVATE) === "1";
   const isDevelopment = isDevelopmentEnvironment(input.env);
   return {
     isDevelopment,
-    linuxDesktopEntryName: resolveLinuxDesktopEntryName(isDevelopment),
+    privateLinux,
+    linuxDesktopEntryName: resolveLinuxDesktopEntryName(isDevelopment, privateLinux),
     passwordStore: resolveLinuxPasswordStoreSwitch({
       preference,
       env: input.env,

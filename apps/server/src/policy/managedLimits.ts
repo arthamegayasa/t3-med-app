@@ -4,11 +4,8 @@
  *
  * @module managedLimits
  */
-import type {
-  ManagedPolicyClient,
-  ManagedPolicyDocument,
-  ServerAuthPolicy,
-} from "@t3tools/contracts";
+import type { ServerAuthPolicy } from "@t3tools/contracts/auth";
+import type { ManagedPolicyClient, ManagedPolicyDocument } from "@t3tools/contracts/managedPolicy";
 import {
   disableTailscaleServe,
   disableTailscaleServeTcp,
@@ -26,7 +23,10 @@ import * as NetService from "@t3tools/shared/Net";
 
 import { loopbackBindAddress } from "../auth/utils.ts";
 
-type PolicyDocument = { readonly document: ManagedPolicyDocument | undefined };
+type PolicyDocument = {
+  readonly document: ManagedPolicyDocument | undefined;
+  readonly medPrivateDesktop?: true;
+};
 
 export class ManagedPolicyRefusedError extends Schema.TaggedError<ManagedPolicyRefusedError>()(
   "ManagedPolicyRefusedError",
@@ -148,6 +148,13 @@ export const closeTailscaleServeTo = Effect.fn("managedLimits.closeTailscaleServ
   );
   const found = yield* readRoutes;
   if (found.length === 0) return;
+  if (policy.medPrivateDesktop) {
+    // The portable application has no authority to edit the host's routes.
+    return yield* refuseRemoteClients(
+      policy,
+      "so T3 Med cannot start while this port is forwarded",
+    );
+  }
   // `off` acts on the machine's current name, so a web route under a former name stays.
   const currentName = found.some((route) => route.mount !== undefined && route.owner === undefined)
     ? yield* readTailscaleStatus.pipe(

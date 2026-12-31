@@ -1,5 +1,5 @@
 // T3 Med: what an update says to a doctor, and that it says it once.
-import type { DesktopUpdateState } from "@t3tools/contracts";
+import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

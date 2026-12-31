@@ -1,8 +1,7 @@
 /**
  * T3 Med: patient data for the web client. It belongs to the primary environment and is read
  * over `/api/med` there, with the session this browser already holds, so these queries take no
- * environment id. The doctor's changes go the same way. Nothing here links a thread to a
- * patient: the agent tools do, on evidence.
+ * environment id. Only an explicit identity decision can assign a conversation.
  */
 import {
   createRuntimeCommand,
@@ -10,11 +9,8 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
-import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   MedHttpApi,
   type MedThreadPatient,
@@ -23,18 +19,15 @@ import {
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import * as PrimaryEnvironmentHttpLayer from "../environments/primary/httpLayer";
 import { resolvePrimaryEnvironmentHttpUrl } from "../environments/primary/target";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { usePrimaryEnvironmentId } from "../state/environments";
-import {
-  type EnvironmentQueryView,
-  useEnvironmentQuery,
-  useEnvironmentQuerySelector,
-} from "../state/query";
+import { type EnvironmentQueryView, useEnvironmentQuery } from "../state/query";
 import { useAtomValue } from "@effect/atom-react";
 import { useEnvironmentScope } from "../state/session";
 import { environmentThreadShells } from "../state/threads";
@@ -66,7 +59,7 @@ export function refreshMedData(): void {
 }
 
 // A query stays loaded for a while after its page closes, so going back shows it at once.
-const medQuery = <A, E>(label: string, read: (client: MedClient) => Effect.Effect<A, E>) =>
+export const medQuery = <A, E>(label: string, read: (client: MedClient) => Effect.Effect<A, E>) =>
   medRuntime
     .atom((get) => {
       get(revisionAtom);
@@ -190,7 +183,13 @@ export function useMedMayChange(): boolean {
 }
 
 /** Every way a call on the `/api/med` client fails: a refusal of the server's, or the request's own. */
-type MedFailure = Effect.Error<ReturnType<MedClient["patients"][keyof MedClient["patients"]]>>;
+type MedFailure = Effect.Error<
+  ReturnType<
+    | MedClient["patients"][keyof MedClient["patients"]]
+    | MedClient["labViews"]["save"]
+    | MedClient["timeline"][keyof MedClient["timeline"]]
+  >
+>;
 
 /** One change, as a call on the `/api/med` client. */
 export type MedSend<A> = (client: MedClient) => Effect.Effect<A, MedFailure>;
@@ -236,28 +235,6 @@ export function useMedQuery<A, E>(
 /** Today on this machine's calendar, moving on at midnight. */
 export function useToday(): string {
   return localIsoDate(new Date(`${useNowMinute()}Z`));
-}
-
-// Module-level: a new selector on every render would rebuild the derived atom.
-const selectThreadPatient = (
-  result: AsyncResult.AsyncResult<MedThreadPatient, unknown>,
-): MedThreadPatient["patient"] => AsyncResult.getOrElse(result, () => null)?.patient ?? null;
-
-/**
- * The patient a thread is linked to, or null while unknown or when it has none. A thread of
- * another environment has none, and neither has a draft: nothing is asked about either.
- */
-export function useThreadPatient(
-  environmentId: EnvironmentId | null,
-  threadId: string | null,
-): MedThreadPatient["patient"] {
-  const medEnvironmentId = useMedEnvironmentId();
-  return useEnvironmentQuerySelector(
-    threadId !== null && medEnvironmentId !== null && medEnvironmentId === environmentId
-      ? threadPatientAtom(threadId)
-      : null,
-    selectThreadPatient,
-  );
 }
 
 export type ThreadPatientState =

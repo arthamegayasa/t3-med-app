@@ -1,9 +1,10 @@
 import * as NodeUtil from "node:util";
 
-import { type ProjectSettingsOverrides } from "@t3tools/contracts";
+import type { ProjectSettingsOverrides } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import { privateDesktop } from "../med/privateDesktop.ts";
 import * as Settings from "../serverSettings.ts";
 
 export function deletedProjectOverridePatch(entry: ProjectSettingsOverrides | undefined) {
@@ -14,6 +15,7 @@ export function deletedProjectOverridePatch(entry: ProjectSettingsOverrides | un
 }
 
 export const sweep = Effect.gen(function* () {
+  if (yield* privateDesktop) return;
   const serverSettings = yield* Settings.ServerSettingsService;
   const projectStore = yield* ProjectStore.ProjectStoreV2;
 

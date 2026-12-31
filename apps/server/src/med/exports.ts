@@ -3,7 +3,8 @@
  * `/feedback` sends the thread and Codex's logs to OpenAI; the server refuses it for every
  * client, whatever its menu offers. Typed `string` so an empty text gives upstream's upload back.
  */
-import { ProviderUploadFeedbackError, type ThreadId } from "@t3tools/contracts";
+import { ProviderUploadFeedbackError } from "@t3tools/contracts/provider";
+import { type ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 
 export const MED_FEEDBACK_REFUSAL: string =

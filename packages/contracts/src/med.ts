@@ -4,6 +4,12 @@
  * not edited. The routes sign in like upstream's own, through `EnvironmentAuthenticatedAuth`.
  */
 import * as Schema from "effect/Schema";
+import { MedDocumentsHttpApi } from "./medDocuments.ts";
+import { MedTimelineHttpApi } from "./medTimeline.ts";
+import { MedLabViewsHttpApi } from "./medLabViews.ts";
+export * from "./medLabViews.ts";
+export * from "./medDocuments.ts";
+export * from "./medTimeline.ts";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiEndpoint from "effect/http-api/HttpApiEndpoint";
 import * as HttpApiGroup from "effect/http-api/HttpApiGroup";
@@ -14,11 +20,8 @@ import {
   AuthOrchestrationReadScope,
 } from "./auth.ts";
 import { PortSchema } from "./baseSchemas.ts";
-import {
-  EnvironmentAuthenticatedAuth,
-  EnvironmentInternalError,
-  EnvironmentScopeRequiredError,
-} from "./environmentHttp.ts";
+import { EnvironmentAuthenticatedAuth, EnvironmentInternalError } from "./environmentHttp.ts";
+import { EnvironmentScopeRequiredError } from "./environmentConnectHttp.ts";
 
 /** The name agents know T3 Med's own MCP server by. Upstream's, never renamed. */
 export const MED_MCP_SERVER_NAME = "t3-code";
@@ -89,6 +92,7 @@ const MedPatientSex = Schema.Literals(["female", "male"]);
 
 export const MedPatientSummary = Schema.Struct({
   id: Schema.String,
+  reviewVersion: Schema.optionalKey(Schema.String),
   name: Schema.String,
   urn: Schema.NullOr(Schema.String),
   status: MedPatientStatus,
@@ -101,8 +105,19 @@ export type MedPatientSummary = typeof MedPatientSummary.Type;
 export const MedPatientList = Schema.Struct({ patients: Schema.Array(MedPatientSummary) });
 export type MedPatientList = typeof MedPatientList.Type;
 
+export const MED_NOTE_KINDS = [
+  "chat",
+  "lab_sheet",
+  "imaging_report",
+  "clinical_note",
+  "other",
+] as const;
+
 export const MedNote = Schema.Struct({
   id: Schema.String,
+  kind: Schema.optional(Schema.Literals(MED_NOTE_KINDS)),
+  hasDocument: Schema.optionalKey(Schema.Boolean),
+  reviewVersion: Schema.optionalKey(Schema.String),
   threadId: Schema.NullOr(Schema.String),
   title: Schema.String,
   date: Schema.String,
@@ -114,6 +129,8 @@ export const MedNote = Schema.Struct({
 export type MedNote = typeof MedNote.Type;
 
 const MedLabFlag = Schema.Literals(["low", "normal", "high"]);
+const IdentityKey = Schema.String.check(Schema.isMinLength(1));
+
 const MedReviewedRow = Schema.Struct({
   id: Schema.String,
   /** Opaque version of the row the doctor saw, including its assignment to a patient and note. */
@@ -133,6 +150,7 @@ export const MedDraftLab = Schema.Struct({
   flag: Schema.NullOr(MedLabFlag),
   collected: Schema.String,
   lab: Schema.String,
+  drawRef: Schema.optionalKey(Schema.String),
 });
 export type MedDraftLab = typeof MedDraftLab.Type;
 
@@ -348,14 +366,19 @@ export const MedPlanChange = Schema.Struct({
 export type MedPlanChange = typeof MedPlanChange.Type;
 
 /**
- * `ifUpdatedAt` is what an undo sends: the `updatedAt` the change it reverses answered with.
+ * Bind initial actions and undo to the displayed row and its patient. A timestamp alone can repeat.
  * The row is left alone, with `MedChangedSinceError`, when it changed after that.
  */
 export const MedSetRemoved = Schema.Struct({
+  reviewVersion: IdentityKey,
   removed: Schema.Boolean,
   ifUpdatedAt: Schema.optionalKey(Schema.String),
 });
-export const MedRemoved = Schema.Struct({ removed: Schema.Boolean, updatedAt: Schema.String });
+export const MedRemoved = Schema.Struct({
+  removed: Schema.Boolean,
+  updatedAt: Schema.String,
+  reviewVersion: IdentityKey,
+});
 export const MedSetVerified = Schema.Struct({
   verified: Schema.Boolean,
   reviewVersion: Schema.String,
@@ -368,7 +391,10 @@ export const MedVerified = Schema.Struct({
 });
 
 /** The correction an undo takes back; refused when a later one exists. */
-export const MedUndoCorrection = Schema.Struct({ revisionId: Schema.optionalKey(Schema.String) });
+export const MedUndoCorrection = Schema.Struct({
+  revisionId: IdentityKey,
+  reviewVersion: IdentityKey,
+});
 
 /** The draft rows of a note the doctor was shown: verifying confirms these and no others. */
 export const MedNoteReview = Schema.Struct({
@@ -393,7 +419,10 @@ export const MedNoteVerified = Schema.Struct({
 });
 export type MedNoteVerified = typeof MedNoteVerified.Type;
 
-export const MedQuestionHandled = Schema.Struct({ handled: Schema.Boolean });
+export const MedQuestionHandled = Schema.Struct({
+  handled: Schema.Boolean,
+  reviewVersion: IdentityKey,
+});
 
 /** What was removed for a patient, the latest removal first, each with what it said. */
 export const MedRemovedList = Schema.Struct({
@@ -429,11 +458,11 @@ export class MedRefusedError extends Schema.TaggedError<MedRefusedError>()(
 /** A review or undo reached the server after the row changed. */
 export class MedChangedSinceError extends Schema.TaggedError<MedChangedSinceError>()(
   "MedChangedSinceError",
-  { row: Schema.Literals(["lab", "plan"]), id: Schema.String },
+  { row: Schema.Literals(["lab", "plan", "note"]), id: Schema.String },
   { httpApiStatus: 409 },
 ) {
   override get message(): string {
-    return `This ${this.row === "lab" ? "result" : "plan"} has changed. Review the latest version and try again.`;
+    return `This ${this.row === "lab" ? "result" : this.row} has changed. Review the latest version and try again.`;
   }
 }
 
@@ -466,9 +495,76 @@ const ChangeErrors = [
   ...ReadErrors,
 ] as const;
 
-// A thread is linked to a patient by the agent tools, on evidence, and by nothing here: no
-// route writes under `/api/med/threads`, and no write below touches a thread's link.
+export class MedIdentityConflictError extends Schema.TaggedError<MedIdentityConflictError>()(
+  "MedIdentityConflictError",
+  { reason: Schema.String },
+  { httpApiStatus: 409 },
+) {
+  override get message(): string {
+    return this.reason;
+  }
+}
+
+const IdentityErrors = [MedRefusedError, MedIdentityConflictError, ...ReadErrors] as const;
+const MedIdentityTarget = Schema.Union([
+  Schema.Struct({
+    patientId: IdentityKey,
+    patientVersion: IdentityKey,
+    create: Schema.optionalKey(Schema.Never),
+  }),
+  Schema.Struct({
+    create: Schema.Struct({
+      name: IdentityKey,
+      urn: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    }),
+    patientId: Schema.optionalKey(Schema.Never),
+    patientVersion: Schema.optionalKey(Schema.Never),
+  }),
+]);
+
 class MedPatientsHttpApi extends HttpApiGroup.make("patients")
+  .add(
+    HttpApiEndpoint.get("identity", "/api/med/threads/:threadId/identity", {
+      headers: BearerHeaders,
+      params: ThreadParams,
+      success: Schema.Struct({
+        ...MedThreadPatient.fields,
+        threadVersion: Schema.NullOr(IdentityKey),
+        reservedPatientId: Schema.NullOr(IdentityKey),
+        conflicted: Schema.Boolean,
+      }),
+      error: IdentityErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("confirmIdentity", "/api/med/identity/confirm", {
+      headers: BearerHeaders,
+      payload: Schema.Struct({
+        confirmed: Schema.Literal(true),
+        threadId: Schema.NullOr(IdentityKey),
+        threadVersion: Schema.NullOr(IdentityKey),
+        target: MedIdentityTarget,
+        noteId: Schema.optionalKey(IdentityKey),
+        noteVersion: Schema.optionalKey(IdentityKey),
+      }),
+      success: Schema.Struct({ patientId: IdentityKey, noteId: Schema.NullOr(IdentityKey) }),
+      error: [MedRowNotFoundError, MedPatientNotFoundError, MedUrnTakenError, ...IdentityErrors],
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("unlinkIdentity", "/api/med/identity/unlink", {
+      headers: BearerHeaders,
+      payload: Schema.Struct({
+        confirmed: Schema.Literal(true),
+        threadId: IdentityKey,
+        threadVersion: IdentityKey,
+        patientId: IdentityKey,
+        patientVersion: IdentityKey,
+      }),
+      success: Schema.Struct({ unlinked: Schema.Literal(true) }),
+      error: IdentityErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
   .add(
     // The whole directory: a search in the URL would put a patient's name in the request trace.
     HttpApiEndpoint.get("list", "/api/med/patients", {
@@ -541,16 +637,16 @@ class MedPatientsHttpApi extends HttpApiGroup.make("patients")
     HttpApiEndpoint.patch("updatePatient", "/api/med/patients/:patientId", {
       headers: BearerHeaders,
       params: PatientParams,
-      payload: MedPatientEdit,
+      payload: Schema.Struct({ ...MedPatientEdit.fields, reviewVersion: IdentityKey }),
       success: MedPatientDetails,
-      error: [MedPatientNotFoundError, MedUrnTakenError, MedRefusedError, ...ReadErrors],
+      error: [MedPatientNotFoundError, MedUrnTakenError, ...IdentityErrors],
     }).middleware(EnvironmentAuthenticatedAuth),
   )
   .add(
     HttpApiEndpoint.patch("correctLab", "/api/med/labs/:labId", {
       headers: BearerHeaders,
       params: LabParams,
-      payload: MedLabCorrection,
+      payload: Schema.Struct({ ...MedLabCorrection.fields, reviewVersion: IdentityKey }),
       success: MedLab,
       error: ChangeErrors,
     }).middleware(EnvironmentAuthenticatedAuth),
@@ -586,7 +682,7 @@ class MedPatientsHttpApi extends HttpApiGroup.make("patients")
     HttpApiEndpoint.patch("updatePlan", "/api/med/plans/:planId", {
       headers: BearerHeaders,
       params: PlanParams,
-      payload: MedPlanChange,
+      payload: Schema.Struct({ ...MedPlanChange.fields, reviewVersion: IdentityKey }),
       success: MedPlan,
       error: ChangeErrors,
     }).middleware(EnvironmentAuthenticatedAuth),
@@ -640,12 +736,17 @@ class MedPatientsHttpApi extends HttpApiGroup.make("patients")
     HttpApiEndpoint.post("moveNoteToInbox", "/api/med/notes/:noteId/inbox", {
       headers: BearerHeaders,
       params: NoteParams,
+      payload: Schema.Struct({ reviewVersion: IdentityKey }),
       success: MedNoteMoved,
-      error: ChangeErrors,
+      error: [MedIdentityConflictError, ...ChangeErrors],
     }).middleware(EnvironmentAuthenticatedAuth),
   ) {}
 
-export class MedHttpApi extends HttpApi.make("med").add(MedPatientsHttpApi) {}
+export class MedHttpApi extends HttpApi.make("med")
+  .add(MedPatientsHttpApi)
+  .add(MedLabViewsHttpApi)
+  .add(MedDocumentsHttpApi)
+  .add(MedTimelineHttpApi) {}
 
 /**
  * What a browser paired through T3 Med's remote link (docs/t3-med/REMOTE.md) may do: read and

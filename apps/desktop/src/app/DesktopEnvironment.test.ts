@@ -38,6 +38,62 @@ const makeEnvironment = (
 ) => DesktopEnvironment.DesktopEnvironment.pipe(Effect.provide(layerEnvironment(overrides, env)));
 
 describe("DesktopEnvironment", () => {
+  it.effect("allows a session timeout only in private Linux and forces foreground operation", () =>
+    Effect.gen(function* () {
+      const flags = { T3MED_SESSION_LOCK: "1", T3MED_LINUX_PRIVATE: "1", T3MED_BACKGROUND: "1" };
+      const locked = yield* makeEnvironment({ platform: "linux" }, flags);
+      assert.isTrue(locked.privateLinuxSessionLock);
+      assert.equal(locked.privateLinux, "foreground");
+      for (const environment of [
+        yield* makeEnvironment({ platform: "win32" }, flags),
+        yield* makeEnvironment({ platform: "linux" }, { T3MED_SESSION_LOCK: "1" }),
+        yield* makeEnvironment({ platform: "linux" }, { ...flags, T3MED_SESSION_LOCK: "0" }),
+        yield* makeEnvironment({ platform: "linux" }, { ...flags, T3MED_SESSION_LOCK: "true" }),
+      ])
+        assert.isFalse(environment.privateLinuxSessionLock);
+    }),
+  );
+
+  it.effect("matches the supervised Linux release layout and isolates desktop state", () =>
+    Effect.gen(function* () {
+      const root = "/release/runtime/resources/app";
+      const input = {
+        platform: "linux" as const,
+        isPackaged: true,
+        homeDirectory: "/profile/home",
+        resourcesPath: "/release/runtime/resources",
+        appPath: root,
+        dirname: `${root}/apps/desktop/dist-electron`,
+      };
+      const markers = {
+        T3MED_LINUX_PRIVATE: "1",
+        T3MED_BACKGROUND: "1",
+        T3CODE_HOME: "/profile/data",
+        XDG_CONFIG_HOME: "/profile/config",
+        VITE_DEV_SERVER_URL: "http://localhost:5173",
+      };
+      const environment = yield* makeEnvironment(input, markers);
+      assert.equal(environment.privateLinux, "background");
+      assert.isTrue(environment.linuxLoopbackOnly);
+      assert.isFalse(environment.isDevelopment);
+      assert.equal(environment.linuxDesktopEntryName, "com.arthamegayasa.t3med.desktop");
+      assert.equal(environment.stateDir, "/profile/data/userdata");
+      assert.equal(environment.appDataDirectory, "/profile/config");
+      assert.equal(environment.backendEntryPath, `${root}/apps/server/dist/bin.mjs`);
+      assert.equal(environment.clientAssetsDir, `${root}/apps/server/dist/client`);
+      assert.equal(environment.preloadPath, `${root}/apps/desktop/dist-electron/preload.cjs`);
+      const foreground = yield* makeEnvironment(input, { T3MED_LINUX_PRIVATE: "1" });
+      assert.equal(foreground.privateLinux, "foreground");
+      const windows = yield* makeEnvironment(
+        { platform: "win32" },
+        { ...markers, T3MED_LOOPBACK_ONLY: "1" },
+      );
+      assert.isUndefined(windows.privateLinux);
+      assert.isFalse(windows.linuxLoopbackOnly);
+      assert.isTrue(windows.isDevelopment);
+    }),
+  );
+
   it.effect("uses the packaged Windows server sidecar as the backend root", () =>
     Effect.gen(function* () {
       const environment = yield* makeEnvironment({

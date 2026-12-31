@@ -6,9 +6,12 @@ import {
   chartGeometry,
   describeSeries,
   draftCounts,
+  filterLabHistory,
   formatLabNumber,
   groupLabTests,
   labSeries,
+  labHistory,
+  presetLabTestIds,
   nextPlans,
   notOnChartLabel,
   patientLauncherActions,
@@ -119,8 +122,81 @@ describe("groupLabTests", () => {
   });
 });
 
+it("preserves same-day results and excludes drafts from verified trends and changes", () => {
+  const repeat = { ...converted, id: "repeat" };
+  const history = labHistory([baseline, converted, repeat, draft]);
+  expect(history.dates).toEqual(["2026-11-06", "2026-09-18", "2026-08-21"]);
+  const row = history.rows[0]!;
+  expect(row.byDate.get("2026-09-18")?.map((lab) => lab.id)).toEqual(["l2", "repeat"]);
+  expect(row.trend).toBeNull();
+  expect(labSeries([baseline, converted, repeat])).toBeNull();
+  expect(row.change).toBeNull();
+  expect(row.previous).toBeNull();
+  expect(labHistory([baseline, converted, draft]).rows[0]?.change?.id).toBe("l2");
+  expect(labHistory([baseline, converted, draft]).rows[0]?.previous?.id).toBe("l1");
+  expect(labHistory([{ ...baseline, status: "draft" }, converted]).rows[0]?.change).toBeNull();
+});
+
+it("withholds an ambiguous baseline delta and never plots a result with no usable unit", () => {
+  const second = { ...baseline, id: "repeat", isBaseline: false, valueInBaselineUnit: 162 };
+  const [row] = labHistory([baseline, second, converted]).rows;
+  expect(row?.trend).toBeNull();
+  expect(row?.change).toBeNull();
+  expect(row?.previous).toBeNull();
+  expect(labHistory([{ ...baseline, unit: "" }, converted]).rows[0]?.trend).toBeNull();
+  expect(labHistory([baseline, { ...converted, unit: "" }]).rows[0]?.change).toBeNull();
+  expect(labHistory([baseline, converted, unitless]).rows[0]?.previous).toBeNull();
+});
+
+it("selects tests by recorded flags, keeping previous results and drafts in context", () => {
+  const history = labHistory([
+    baseline,
+    { ...converted, flag: "high" },
+    { ...hba1c, flag: "normal" },
+    antibody,
+    { ...draft, flag: "low" },
+  ]);
+  const abnormal = filterLabHistory(history, { status: "abnormal" });
+  expect(abnormal.rows.map((row) => row.results.map((result) => result.id))).toEqual([
+    ["l1", "l2", "l3"],
+  ]);
+  expect(abnormal.rows[0]?.change?.id).toBe("l2");
+  expect(filterLabHistory(history, { status: "normal" }).rows.map((row) => row.name)).toEqual([
+    "HbA1c",
+  ]);
+  expect(filterLabHistory(history, { status: "unspecified" }).rows.map((row) => row.name)).toEqual([
+    "Anti-dsDNA",
+    "LDL cholesterol",
+  ]);
+  expect(filterLabHistory(history, { status: "draft" }).rows.map((row) => row.name)).toEqual([
+    "LDL cholesterol",
+  ]);
+  expect(
+    filterLabHistory(history, { labTestIds: ["test-ldl", "test-hba1c"] }).rows.map(
+      (row) => row.name,
+    ),
+  ).toEqual(["LDL cholesterol", "HbA1c"]);
+  expect(filterLabHistory(history, { search: "anti" }).dates).toEqual(["2026-09-18"]);
+  expect(filterLabHistory(history, { labTestIds: [] }).rows).toEqual([]);
+  expect(filterLabHistory(history, {})).toEqual(history);
+});
+
+it("applies a cross-patient preset in order without merging separately filed tests", () => {
+  const history = labHistory([
+    baseline,
+    { ...antibody, labTestId: "a", testName: "TSH" },
+    { ...antibody, labTestId: "b", testName: "Thyroid stimulating hormone" },
+    { ...antibody, labTestId: "c", testName: "TSH (other)" },
+  ]);
+  const catalogue = [{ id: "tsh", name: "TSH", labTestIds: ["a", "b"] }];
+  const selection = presetLabTestIds(history.rows, catalogue, ["tsh", "hdl", "ldl"]);
+  const visible = filterLabHistory(history, { labTestIds: selection });
+  expect(visible.rows.map((row) => row.labTestId)).toEqual(["b", "a", "test-ldl"]);
+  expect(presetLabTestIds(history.rows, catalogue, ["hdl"])).toEqual([]);
+});
+
 describe("labSeries", () => {
-  it("plots the baseline and every result the store compared, in the baseline's unit", () => {
+  it("plots only verified results in the baseline unit, even when a draft has a number", () => {
     expect(labSeries([baseline, converted, unitless, draft])).toEqual({
       unit: "mg/dL",
       points: [
@@ -143,16 +219,6 @@ describe("labSeries", () => {
           written: "3.31 mmol/L",
           converted: true,
           draft: false,
-          baseline: false,
-        },
-        {
-          id: "l3",
-          collected: "2026-11-06",
-          value: 78,
-          label: "78",
-          written: "78 mg/dL",
-          converted: false,
-          draft: true,
           baseline: false,
         },
       ],
@@ -203,10 +269,11 @@ describe("labSeries", () => {
 });
 
 describe("describeSeries", () => {
-  it("says of every point whether it is a draft or verified, the baseline included", () => {
-    const series = labSeries([{ ...baseline, status: "draft" }, converted, draft]);
+  it("describes verified points only and rejects a draft baseline", () => {
+    expect(labSeries([{ ...baseline, status: "draft" }, converted, draft])).toBeNull();
+    const series = labSeries([baseline, converted, draft]);
     expect(series === null ? null : describeSeries("LDL cholesterol", series)).toBe(
-      "LDL cholesterol in mg/dL: 162 on 21 Aug 2026 (baseline, draft), 128 on 18 Sept 2026 (verified), 78 on 6 Nov 2026 (draft).",
+      "LDL cholesterol in mg/dL: 162 on 21 Aug 2026 (baseline, verified), 128 on 18 Sept 2026 (verified).",
     );
   });
 });
@@ -227,6 +294,21 @@ describe("chartGeometry", () => {
     notNumeric: 0,
     notConverted: 0,
     points,
+  });
+
+  it("keeps the extremes when the series exceeds the argument limit of Math.max", () => {
+    const points = Array.from({ length: 150_000 }, (_, index) =>
+      point(
+        String(index),
+        new Date(Date.UTC(1600, 0, index + 1)).toISOString().slice(0, 10),
+        index,
+        index === 0,
+      ),
+    );
+    const geometry = chartGeometry(series(points));
+    expect(geometry.points).toHaveLength(points.length);
+    expect(geometry.points[0]?.y).toBe(100);
+    expect(geometry.points.at(-1)?.y).toBe(0);
   });
 
   it("spaces points by the days between them and puts the highest value at the top", () => {

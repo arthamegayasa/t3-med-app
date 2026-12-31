@@ -16,7 +16,7 @@ import { T3MED } from "./t3med";
 const UNAVAILABLE_REASON = {
   loading: "Looking up this chat's patient.",
   failed: "Could not read which patient this chat is about.",
-  none: "No patient is linked to this chat yet. Give the chat the patient's URN.",
+  none: "No patient is linked to this chat yet. Use Link patient in the chat header to confirm.",
 } as const satisfies Record<Exclude<ThreadPatientState["kind"], "linked">, string>;
 
 const SURFACE_ICON = {

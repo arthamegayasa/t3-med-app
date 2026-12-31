@@ -1,13 +1,13 @@
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import {
   DEFAULT_SERVER_SETTINGS,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  SecretProviderId,
   SecretProviderKind,
   type ServerSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import { it as effectIt } from "@effect/vitest";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
@@ -92,6 +92,23 @@ describe("layerSettingsWatcher", () => {
           ),
       };
     });
+
+  effectIt.effect("skips vault reloads on private desktop settings changes", () =>
+    Effect.gen(function* () {
+      const settings = yield* ServerSettingsService;
+      const { reloads, change } = yield* watch(yield* settings.getSettings);
+      yield* change(yield* settings.updateSettings({ secretProviders: provider("Personal") }));
+      expect(reloads()).toBe(0);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.merge(
+          ServerSettingsService.layerTest(),
+          ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3MED_LOOPBACK_ONLY: "1" } })),
+        ),
+      ),
+    ),
+  );
 
   effectIt.effect(
     "retries unreadable secrets when a secret provider changes, not when it is renamed",

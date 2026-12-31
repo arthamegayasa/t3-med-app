@@ -1,5 +1,6 @@
 /** T3 Med: what the doctor can do to one plan, and the form that changes its title or dates. */
-import type { MedPlan, MedPlanChange } from "@t3tools/contracts/med";
+import { MedChangedSinceError, type MedPlan, type MedPlanChange } from "@t3tools/contracts/med";
+import * as Effect from "effect/Effect";
 import { useId, useState } from "react";
 
 import { Button } from "../components/ui/button";
@@ -36,11 +37,18 @@ const ACTION_LABEL = {
 } as const satisfies Record<PlanAction, string>;
 
 const update =
-  (planId: string, payload: MedPlanChange): MedSend<MedPlan> =>
+  (planId: string, reviewVersion: string, change: MedPlanChange): MedSend<MedPlan> =>
   (client) =>
-    client.patients.updatePlan({ headers: {}, params: { planId }, payload });
+    !reviewVersion?.trim()
+      ? Effect.fail(new MedChangedSinceError({ row: "plan", id: planId }))
+      : client.patients.updatePlan({
+          headers: {},
+          params: { planId },
+          payload: { ...change, reviewVersion },
+        });
 
 interface Stamp {
+  readonly reviewVersion: string;
   readonly updatedAt: string;
 }
 
@@ -51,37 +59,59 @@ const setVerified =
     verified: boolean,
     reviewVersion: string,
     ifUpdatedAt?: string,
-  ): MedSend<Stamp & { readonly reviewVersion: string }> =>
+  ): MedSend<Stamp> =>
   (client) =>
-    client.patients.setPlanVerified({
-      headers: {},
-      params: { planId },
-      payload: { verified, reviewVersion, ...(ifUpdatedAt === undefined ? {} : { ifUpdatedAt }) },
-    });
+    !reviewVersion?.trim()
+      ? Effect.fail(new MedChangedSinceError({ row: "plan", id: planId }))
+      : client.patients.setPlanVerified({
+          headers: {},
+          params: { planId },
+          payload: {
+            verified,
+            reviewVersion,
+            ...(ifUpdatedAt === undefined ? {} : { ifUpdatedAt }),
+          },
+        });
 
 export const setPlanRemoved =
-  (planId: string, removed: boolean, ifUpdatedAt?: string): MedSend<Stamp> =>
+  (planId: string, removed: boolean, reviewVersion: string, ifUpdatedAt?: string): MedSend<Stamp> =>
   (client) =>
-    client.patients.setPlanRemoved({
-      headers: {},
-      params: { planId },
-      payload: { removed, ...(ifUpdatedAt === undefined ? {} : { ifUpdatedAt }) },
-    });
+    !reviewVersion?.trim()
+      ? Effect.fail(new MedChangedSinceError({ row: "plan", id: planId }))
+      : client.patients.setPlanRemoved({
+          headers: {},
+          params: { planId },
+          payload: {
+            removed,
+            reviewVersion,
+            ...(ifUpdatedAt === undefined ? {} : { ifUpdatedAt }),
+          },
+        });
 
 function ChangePlanDialog({
-  plan,
+  plan: current,
   onClose,
 }: {
   readonly plan: MedPlan;
   readonly onClose: () => void;
 }) {
   const id = useId();
+  const [plan] = useState(current);
+  const stale =
+    !plan.reviewVersion?.trim() ||
+    current.id !== plan.id ||
+    current.patientId !== plan.patientId ||
+    current.noteId !== plan.noteId ||
+    current.status !== plan.status ||
+    current.reviewVersion !== plan.reviewVersion ||
+    current.updatedAt !== plan.updatedAt;
   const [form, setForm] = useState(() => planFormOf(plan));
   const [problem, setProblem] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const set = (fields: Partial<PlanForm>) => setForm({ ...form, ...fields });
 
   const submit = async () => {
+    if (stale || saving) return;
     const outcome = planChangeOf(plan, form);
     if (outcome.problem !== undefined) return setProblem(outcome.problem);
     const { change } = outcome;
@@ -89,11 +119,11 @@ function ChangePlanDialog({
     setSaving(true);
     setProblem(null);
     const result = await actOnMed({
-      send: update(plan.id, change),
+      send: update(plan.id, plan.reviewVersion, change),
       done: `Changed ${form.title.trim()}`,
-      undo: ({ updatedAt }) => ({
+      undo: ({ updatedAt, reviewVersion }) => ({
         // What it had in the fields that changed, and only those.
-        send: update(plan.id, {
+        send: update(plan.id, reviewVersion, {
           ...(change.title === undefined ? {} : { title: plan.title }),
           ...(change.due === undefined ? {} : { due: plan.due }),
           ...(change.doneOn === undefined || plan.doneOn === null ? {} : { doneOn: plan.doneOn }),
@@ -159,9 +189,11 @@ function ChangePlanDialog({
                 </div>
               ) : null}
             </div>
-            {problem === null ? null : (
+            {!stale && problem === null ? null : (
               <p role="alert" className="m-0 text-destructive-foreground text-sm">
-                {problem}
+                {stale
+                  ? "This plan changed. Close and reopen it to review the latest version."
+                  : problem}
               </p>
             )}
           </DialogPanel>
@@ -169,7 +201,7 @@ function ChangePlanDialog({
             <Button type="button" variant="outline" onClick={onClose}>
               Cancel
             </Button>
-            <Button type="submit" disabled={saving}>
+            <Button type="submit" disabled={saving || stale}>
               {saving ? "Saving…" : "Save"}
             </Button>
           </DialogFooter>
@@ -185,9 +217,9 @@ export function PlanRowActions({ plan }: { readonly plan: MedPlan }) {
   if (!mayChange) return null;
   const { id, title } = plan;
   const reopened = { done: `${title} is open again`, failed: "Could not reopen this plan" };
-  const reopen = ({ updatedAt }: Stamp) => ({
+  const reopen = ({ updatedAt, reviewVersion }: Stamp) => ({
     ...reopened,
-    send: update(id, { status: "open", ifUpdatedAt: updatedAt }),
+    send: update(id, reviewVersion, { status: "open", ifUpdatedAt: updatedAt }),
   });
   const run: Record<PlanAction, () => void> = {
     verify: () =>
@@ -214,14 +246,14 @@ export function PlanRowActions({ plan }: { readonly plan: MedPlan }) {
       }),
     done: () =>
       void actOnMed({
-        send: update(id, { status: "done" }),
+        send: update(id, plan.reviewVersion, { status: "done" }),
         done: `Marked done: ${title}`,
         failed: "Could not mark this plan done",
         undo: reopen,
       }),
     cancel: () =>
       void actOnMed({
-        send: update(id, { status: "cancelled" }),
+        send: update(id, plan.reviewVersion, { status: "cancelled" }),
         done: `Cancelled ${title}`,
         failed: "Could not cancel this plan",
         undo: reopen,
@@ -229,11 +261,11 @@ export function PlanRowActions({ plan }: { readonly plan: MedPlan }) {
     reopen: () =>
       void actOnMed({
         ...reopened,
-        send: update(id, { status: "open" }),
-        undo: ({ updatedAt }) =>
+        send: update(id, plan.reviewVersion, { status: "open" }),
+        undo: ({ updatedAt, reviewVersion }) =>
           plan.status === "done"
             ? {
-                send: update(id, {
+                send: update(id, reviewVersion, {
                   status: "done",
                   ...(plan.doneOn === null ? {} : { doneOn: plan.doneOn }),
                   ifUpdatedAt: updatedAt,
@@ -242,7 +274,7 @@ export function PlanRowActions({ plan }: { readonly plan: MedPlan }) {
                 failed: "Could not mark this plan done",
               }
             : {
-                send: update(id, { status: "cancelled", ifUpdatedAt: updatedAt }),
+                send: update(id, reviewVersion, { status: "cancelled", ifUpdatedAt: updatedAt }),
                 done: `${title} is cancelled again`,
                 failed: "Could not cancel this plan",
               },
@@ -250,11 +282,11 @@ export function PlanRowActions({ plan }: { readonly plan: MedPlan }) {
     change: () => setChanging(true),
     remove: () =>
       void actOnMed({
-        send: setPlanRemoved(id, true),
+        send: setPlanRemoved(id, true, plan.reviewVersion),
         done: `Removed ${title}`,
         failed: "Could not remove this plan",
-        undo: ({ updatedAt }) => ({
-          send: setPlanRemoved(id, false, updatedAt),
+        undo: ({ updatedAt, reviewVersion }) => ({
+          send: setPlanRemoved(id, false, reviewVersion, updatedAt),
           done: `Put back ${title}`,
           failed: "Could not put it back",
         }),

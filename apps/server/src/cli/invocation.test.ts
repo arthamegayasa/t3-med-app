@@ -1,15 +1,59 @@
+import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
 import packageJson from "../../package.json" with { type: "json" };
 import { posixLauncherScript } from "../cloud/pinnedRuntime.ts";
 import { resolveRootCliCommand, resolveServerInstallation } from "./invocation.ts";
 
-it.layer(NodeServices.layer)("root CLI commands", (it) => {
+// A drive letter splits a Linux PATH. Keep the real files on the current drive so Node's
+// access checks and the POSIX path service both reach the same files without a drive prefix.
+const posixFiles = Layer.effect(
+  FileSystem.FileSystem,
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const native = yield* Path.Path;
+    if (native.sep !== "\\") return fs;
+    const posix = (name: string) => name.replace(/^[A-Za-z]:/u, "").replaceAll("\\", "/");
+    const cwd = yield* HostProcess.WorkingDirectory;
+    const { TEMP, TMP } = yield* HostProcess.Environment;
+    const directory =
+      native.parse(TEMP ?? TMP ?? "").root === native.parse(cwd).root ? undefined : cwd;
+    // Windows reports 0666 even for 0755. Remember only the requested execute bits, using
+    // real paths so a symlink to an executable works and a shadow file stays non-executable.
+    const execute = new Map<string, number>();
+    return FileSystem.FileSystem.of({
+      ...fs,
+      makeTempDirectoryScoped: (options) =>
+        fs.makeTempDirectoryScoped({ directory, ...options }).pipe(Effect.map(posix)),
+      symlink: (target, link) =>
+        fs.symlink(native.isAbsolute(target) ? native.resolve(target) : target, link),
+      realPath: (file) => fs.realPath(file).pipe(Effect.map(posix)),
+      readLink: (file) => fs.readLink(file).pipe(Effect.map(posix)),
+      writeFileString: (file, contents, options) =>
+        Effect.gen(function* () {
+          yield* fs.writeFileString(file, contents, options);
+          execute.set(yield* fs.realPath(file), (options?.mode ?? 0) & 0o111);
+        }),
+      stat: (file) =>
+        Effect.gen(function* () {
+          const info = yield* fs.stat(file);
+          if (info.type !== "File") return info;
+          const bits = execute.get(yield* fs.realPath(file)) ?? 0;
+          return { ...info, mode: info.mode | bits };
+        }),
+    });
+  }),
+).pipe(Layer.provide(NodeServices.layer));
+
+const posixCli = Layer.merge(posixFiles, NodePath.layerPosix);
+
+it.layer(posixCli)("root CLI commands", (it) => {
   const rootCommand = (input: {
     readonly node: string;
     readonly entry: string;
@@ -99,6 +143,36 @@ it.layer(NodeServices.layer)("root CLI commands", (it) => {
         }),
       ).toBe("sudo /opt/t3/t3 browser setup");
 
+      // The POSIX install script execs the versioned runtime instead of symlinking it.
+      const runtime = path.join(home, "runtime data/runtime/versions/1.0.0/t3");
+      const otherRuntime = path.join(home, "runtime data/runtime/versions/0.9.0/t3");
+      const runtimeAlias = path.join(home, ".t3/runtime/versions/1.0.0/t3");
+      const installBin = path.join(home, "install-bin");
+      yield* fs.makeDirectory(path.dirname(runtime), { recursive: true });
+      yield* fs.makeDirectory(path.dirname(otherRuntime), { recursive: true });
+      yield* fs.makeDirectory(installBin, { recursive: true });
+      yield* fs.writeFileString(runtime, "", { mode: 0o755 });
+      yield* fs.writeFileString(otherRuntime, "", { mode: 0o755 });
+      yield* fs.symlink(path.join(home, "runtime data"), path.join(home, ".t3"));
+      const installLauncher = path.join(installBin, "t3");
+      const installed = { node: runtime, entry: runtime, executable: true, path: installBin };
+      yield* fs.writeFileString(installLauncher, posixLauncherScript(runtimeAlias), {
+        mode: 0o755,
+      });
+      expect(yield* rootCommand(installed)).toBe('sudo env "PATH=$PATH" t3 browser setup');
+      const launcherAlias = path.join(home, "launcher-alias");
+      yield* fs.makeDirectory(launcherAlias, { recursive: true });
+      yield* fs.symlink(installLauncher, path.join(launcherAlias, "t3"));
+      expect(yield* rootCommand({ ...installed, path: launcherAlias })).toBe(
+        'sudo env "PATH=$PATH" t3 browser setup',
+      );
+      yield* fs.writeFileString(installLauncher, posixLauncherScript(otherRuntime), {
+        mode: 0o755,
+      });
+      expect(yield* rootCommand(installed)).toBe(`sudo '${runtime}' browser setup`);
+      yield* fs.writeFileString(installLauncher, posixLauncherScript("./t3"), { mode: 0o755 });
+      expect(yield* rootCommand(installed)).toBe(`sudo '${runtime}' browser setup`);
+
       // A global npm launcher runs the downloaded executable; PATH's `t3` is that launcher.
       const prefix = path.join(home, "npm");
       const npmLauncher = path.join(prefix, "lib/node_modules/t3/bin/t3.mjs");
@@ -127,7 +201,7 @@ it.layer(NodeServices.layer)("root CLI commands", (it) => {
   );
 });
 
-it.layer(NodeServices.layer)("manual server installation ownership", (it) => {
+it.layer(posixCli)("manual server installation ownership", (it) => {
   it.effect("recognizes runner caches for script packages and the npm launcher", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -182,6 +256,7 @@ it.layer(NodeServices.layer)("manual server installation ownership", (it) => {
       );
       const resolve = resolveServerInstallation.pipe(
         Effect.provideService(HostProcess.Arguments, ["node", entry]),
+        Effect.provideService(HostProcess.Environment, {}),
         Effect.provideService(HostProcess.IsExecutable, false),
         Effect.provideService(HostProcess.Platform, "linux"),
       );
@@ -243,6 +318,42 @@ it.layer(NodeServices.layer)("manual server installation ownership", (it) => {
         launcher,
         baseDir,
       });
+    }),
+  );
+
+  it.effect("follows an alias that links to the launcher symlink", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      const baseDir = path.join(root, ".t3");
+      const executable = path.join(root, "data/t3/runtime/versions/1.0.0/t3");
+      const launcher = path.join(root, "real/bin/t3");
+      yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
+      yield* fs.makeDirectory(path.dirname(launcher), { recursive: true });
+      yield* fs.makeDirectory(path.join(root, "alias"));
+      yield* fs.makeDirectory(path.join(root, "loop"));
+      yield* fs.writeFileString(executable, "", { mode: 0o755 });
+      yield* fs.symlink(path.join(root, "data/t3"), baseDir);
+      // `..` in a relative target counts from the link's real directory, not the one PATH named.
+      yield* fs.symlink("../../.t3/runtime/versions/1.0.0/t3", launcher);
+      yield* fs.symlink(path.dirname(launcher), path.join(root, "bin"));
+      yield* fs.symlink("../bin/t3", path.join(root, "alias/t3"));
+      yield* fs.symlink("b", path.join(root, "loop/a"));
+      yield* fs.symlink("a", path.join(root, "loop/b"));
+      const resolve = (invokedAs: string) =>
+        resolveServerInstallation.pipe(
+          Effect.provideService(HostProcess.ExecutablePath, executable),
+          Effect.provideService(HostProcess.IsExecutable, true),
+          Effect.provideService(HostProcess.InvokedAs, invokedAs),
+          Effect.provideService(HostProcess.WorkingDirectory, root),
+          Effect.provideService(HostProcess.Environment, { PATH: "alias" }),
+          Effect.provideService(HostProcess.HomeDirectory, root),
+          Effect.provideService(HostProcess.Platform, "linux"),
+        );
+
+      expect(yield* resolve("t3")).toEqual({ kind: "t3-launcher", launcher, baseDir });
+      expect(yield* resolve(path.join(root, "loop/a"))).toBeNull();
     }),
   );
 });

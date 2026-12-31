@@ -3,13 +3,14 @@
  * `/api/projects` and `/api/orchestration`, wrapped so that no answer, a refusal included, may
  * be kept by a cache: each one is patient data, or says who may reach it.
  */
-import { EnvironmentAuthenticatedAuth } from "@t3tools/contracts";
+import { EnvironmentAuthenticatedAuth } from "@t3tools/contracts/environmentHttp";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { HttpServerResponse } from "effect/http";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpEffect from "effect/http/HttpEffect";
 
 import { layerAuthenticatedAuth } from "../auth/http.ts";
+import { withClinicalAuditActor } from "./clinicalAudit.ts";
 
 const forbidStoring = HttpEffect.appendPreResponseHandler((_request, response) =>
   Effect.succeed(HttpServerResponse.setHeader(response, "cache-control", "no-store")),
@@ -21,6 +22,8 @@ export const layerAuth = Layer.effect(
   Effect.gen(function* () {
     const authenticate = yield* EnvironmentAuthenticatedAuth;
     return (httpEffect, options) =>
-      forbidStoring.pipe(Effect.andThen(authenticate(httpEffect, options)));
+      forbidStoring.pipe(
+        Effect.andThen(authenticate(httpEffect.pipe(withClinicalAuditActor("doctor")), options)),
+      );
   }),
 ).pipe(Layer.provide(layerAuthenticatedAuth));

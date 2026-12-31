@@ -79,8 +79,8 @@ const oneLine = (text: string) => text.trim().replace(/\s+/g, " ");
 const nameKey = (text: string) => oneLine(text).toLowerCase();
 
 /**
- * The line a chat started from a patient's page opens with. The agent links a thread by URN
- * only, so the URN is what the line gives it; the name is for the doctor. Null without a URN.
+ * A new chat can suggest a patient by URN. The doctor still confirms the link in the header.
+ * Return null when there is no URN to suggest.
  */
 export function newChatPrompt(patient: {
   readonly name: string;

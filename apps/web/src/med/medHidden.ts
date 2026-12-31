@@ -3,8 +3,8 @@
  * upstream file asks once. With `T3MED` off every function returns upstream's own list. The ids
  * are upstream's: one it renames stops matching and its control comes back (`medHidden.test.ts`).
  */
-import type { ServerProviderVersionAdvisory } from "@t3tools/contracts";
-import { mFallback } from "gt-react";
+import type { ServerProviderVersionAdvisory } from "@t3tools/contracts/server";
+import { mSource } from "gt-react";
 import type { SettingsSearchItem } from "../components/settings/settingsSearch";
 import { T3MED } from "./t3med";
 
@@ -63,7 +63,7 @@ const HIDDEN_SETTINGS_TARGETS: ReadonlySet<string> = new Set([
   "html-preview-width",
   "sidebar-row-layout",
   "composer-context",
-  // The thread details card is not drawn (`MedThreadDetailsPanel.tsx`).
+  // ChatView skips ThreadDetailsPanelHost in the patient workspace.
   "thread-details-items",
   "environment-identification",
   "terminal-font",
@@ -75,13 +75,14 @@ const HIDDEN_SETTINGS_TARGETS: ReadonlySet<string> = new Set([
   "auto-settle-merged-threads",
   "keep-threads-with-pull-requests",
   // Labs
+  "broadcast-mode",
+  "provider-auto-update",
   "boring-sidebar",
   "boring-sidebar-multiline",
   "workflows-beta",
   "workflow-skipped-runs",
-  "mcp-gateway-beta",
+  "delete-old-tool-calls",
   "agent-feedback",
-  "simlock-hosts",
   "worktree-fast-checkout",
   // Beta (upstream's Labs): a guest link shows a patient chat to someone outside
   "guest-links",
@@ -112,15 +113,6 @@ const isHiddenSettingsPath = (pathname: string): boolean =>
 export const hidesSettingsTarget = (id: string | undefined): boolean =>
   T3MED && id !== undefined && HIDDEN_SETTINGS_TARGETS.has(id);
 
-// A provider's binary and home paths, launch arguments and environment variables. Upstream
-// gives these sections a title and no id, and offers no "advanced" fold to put them behind.
-const HIDDEN_SETTINGS_SECTION_TITLES: ReadonlySet<string> = new Set(["Runtime", "Environment"]);
-
-/** Whether a Settings section is left out, by its anchor id or, lacking one, by its title. */
-export const hidesSettingsSection = (id: string | undefined, title: string): boolean =>
-  hidesSettingsTarget(id) ||
-  (T3MED && id === undefined && HIDDEN_SETTINGS_SECTION_TITLES.has(title));
-
 /** The Settings navigation without the hidden pages, and without a group they emptied. */
 export function patientSettingsNavGroups<Group extends { readonly paths: ReadonlyArray<string> }>(
   groups: ReadonlyArray<Group>,
@@ -144,10 +136,32 @@ const HIDDEN_SEARCH_WORDS: ReadonlySet<string> = new Set([
   "commit",
 ]);
 
-const withoutHiddenWords = (terms: string): string =>
+const HIDDEN_PROVIDER_SEARCH_WORDS = new Set([
+  "github",
+  "command",
+  "binary",
+  "path",
+  "config",
+  "directory",
+  "codex_home",
+  "shadow",
+  "home",
+  "endpoint",
+  "arguments",
+  "environment",
+  "variables",
+]);
+
+const withoutHiddenWords = (terms: string, id: string): string =>
   terms
     .split(" ")
-    .filter((word) => !HIDDEN_SEARCH_WORDS.has(word.toLowerCase()))
+    .filter((word) => {
+      const lower = word.toLowerCase();
+      return (
+        !HIDDEN_SEARCH_WORDS.has(lower) &&
+        !(id === "providers" && HIDDEN_PROVIDER_SEARCH_WORDS.has(lower))
+      );
+    })
     .join(" ");
 
 /**
@@ -173,8 +187,8 @@ export function patientSettingsSearchItems(
     .map((item) => {
       if (item.searchTerms === undefined) return item;
       const searchTerms = item.searchTerms.map((term) => {
-        const source = mFallback(term);
-        const filtered = withoutHiddenWords(source);
+        const source = mSource(term);
+        const filtered = withoutHiddenWords(source, item.id);
         return filtered === source ? term : filtered;
       });
       return searchTerms.every((terms, index) => terms === item.searchTerms?.[index])
@@ -183,8 +197,13 @@ export function patientSettingsSearchItems(
     });
 }
 
-// Pages outside Settings that are about code.
-const HIDDEN_PAGE_PATHS: ReadonlyArray<string> = ["/pull-requests", "/issues", "/workflows"];
+// Code pages and the shareable annual recap stay outside the patient workspace.
+const HIDDEN_PAGE_PATHS: ReadonlyArray<string> = [
+  "/pull-requests",
+  "/issues",
+  "/workflows",
+  "/wrapped",
+];
 
 /**
  * Where a hidden page opened by its URL goes instead, or null for a page that stays. A hidden
@@ -247,6 +266,7 @@ export const patientKeybindingCommands = <Command extends string>(
 
 // Rows of the thread and draft menus that are about a project, a branch or a folder.
 const HIDDEN_MENU_ITEMS: ReadonlySet<string> = new Set([
+  "copy-thread",
   "new-thread-on-branch",
   "turn-into-project",
   "continue-elsewhere",
@@ -280,11 +300,14 @@ export function patientMenuItems<Item extends MenuItemLike>(
 
 // Command palette actions for projects, files, pull requests and upstream's own support flows.
 const HIDDEN_PALETTE_ACTIONS: ReadonlySet<string> = new Set([
+  "action:copy-thread-link",
+  "action:toggle-boring-sidebar",
   "action:custom-frontend",
   "action:restore-bundled-frontend",
   "action:use-custom-frontend",
   "action:issues",
   "action:workflows",
+  "action:wrapped",
   "action:new-thread-in",
   "action:new-thread-without-project",
   "action:triage",
@@ -465,7 +488,7 @@ const providerCommandName = (item: ComposerItemLike): string | null =>
 /**
  * What the composer's `/`, `@` and `#` menus list: no workspace file or folder, no other
  * machine, no pull request, and of a provider's slash commands only the kept ones. Threads,
- * models, skills and the app's own commands stay.
+ * models, skills and the app's own commands except the annual recap stay.
  */
 export function patientComposerItems<Item extends ComposerItemLike>(
   items: Array<Item>,
@@ -475,6 +498,7 @@ export function patientComposerItems<Item extends ComposerItemLike>(
     if (item.type === "path" || item.type === "environment" || item.type === "pull-request") {
       return false;
     }
+    if (item.type === "slash-command" && item.command === "wrapped") return false;
     if (item.type !== "provider-slash-command") return true;
     return KEPT_PROVIDER_SLASH_COMMANDS.has(providerCommandName(item) ?? "");
   });
@@ -504,7 +528,6 @@ export const MED_UPSTREAM_NAMES = {
   settingsPaths: HIDDEN_SETTINGS_PATHS,
   settingsSearchOnly: HIDDEN_SETTINGS_SEARCH_ONLY,
   settingsTargets: HIDDEN_SETTINGS_TARGETS,
-  settingsSectionTitles: HIDDEN_SETTINGS_SECTION_TITLES,
   pagePaths: HIDDEN_PAGE_PATHS,
   keybindingPrefixes: HIDDEN_KEYBINDING_PREFIXES,
   keybindingCommands: HIDDEN_KEYBINDING_COMMANDS,

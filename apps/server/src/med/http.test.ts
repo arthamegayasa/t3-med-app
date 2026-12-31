@@ -4,20 +4,23 @@ import { assert, it } from "@effect/vitest";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
-  AuthSessionId,
   type AuthEnvironmentScope,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { AuthSessionId } from "@t3tools/contracts/baseSchemas";
 import { MedHttpApi } from "@t3tools/contracts/med";
 import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Base64 from "effect/encoding/Base64";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Tracer from "effect/Tracer";
-import { Etag, HttpPlatform, HttpRouter } from "effect/http";
+import * as Etag from "effect/http/Etag";
+import * as HttpPlatform from "effect/http/HttpPlatform";
+import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -48,6 +51,12 @@ const serve = Effect.fn("test.serveMedRoutes")(function* (
 ) {
   const { handler, dispose } = HttpRouter.toWebHandler(
     MedHttp.layerPatients.pipe(
+      Layer.provide(
+        Layer.succeed(MedHttp.ThreadLookup, {
+          exists: (id) => Effect.succeed(/^thread-[1-4]$/.test(id)),
+        }),
+      ),
+      Layer.provide(Layer.succeed(MedDatabase.MedDatabase, yield* MedDatabase.MedDatabase)),
       Layer.provide(Layer.succeed(PatientStore.PatientStore, store)),
       Layer.provide(
         Layer.succeed(EnvironmentAuth.EnvironmentAuth, {
@@ -108,7 +117,11 @@ const seed = Effect.fn("test.seedPatients")(function* (store: Store) {
   const made = yield* store.createPatient({ name: "Ni Made Ayu" });
   const ketut = yield* store.createPatient({ name: "Ketut Rai" });
   yield* TestClock.adjust(Duration.minutes(1));
-  yield* store.linkThread({ threadId: "thread-1", patientId: wayan.id });
+  yield* store.confirmIdentity({
+    threadId: "thread-1",
+    threadVersion: null,
+    target: { patientId: wayan.id, patientVersion: wayan.reviewVersion },
+  });
   const filed = yield* store.fileFromThread({
     threadId: "thread-1",
     patientId: wayan.id,
@@ -138,11 +151,16 @@ const seed = Effect.fn("test.seedPatients")(function* (store: Store) {
   });
   // Made's chat is the latest, so the directory's order is not the order of the names.
   yield* TestClock.adjust(Duration.minutes(1));
-  yield* store.linkThread({ threadId: "thread-3", patientId: made.id });
+  yield* store.confirmIdentity({
+    threadId: "thread-3",
+    threadVersion: null,
+    target: { patientId: made.id, patientVersion: made.reviewVersion },
+  });
   return { wayan, made, ketut, note: filed.note, inboxNote: inbox.note };
 });
 
 const READ_ROUTES = [
+  "/api/med/lab-views",
   "/api/med/patients",
   "/api/med/patients/some-patient",
   "/api/med/patients/some-patient/record",
@@ -151,25 +169,63 @@ const READ_ROUTES = [
   "/api/med/upcoming",
   "/api/med/counts",
   "/api/med/threads/thread-1/patient",
+  "/api/med/threads/thread-1/identity",
   "/api/med/thread-patients",
 ];
 
 const WRITE_ROUTES = [
-  ["PATCH", "/api/med/patients/some-patient", { diagnoses: "Migraine" }],
-  ["PATCH", "/api/med/labs/some-lab", { unit: "mg/dL" }],
-  ["POST", "/api/med/labs/some-lab/undo-correction", {}],
+  ["PATCH", "/api/med/patients/some-patient", { reviewVersion: "missing", diagnoses: "Migraine" }],
+  ["PATCH", "/api/med/labs/some-lab", { reviewVersion: "missing", unit: "mg/dL" }],
+  [
+    "POST",
+    "/api/med/labs/some-lab/undo-correction",
+    { revisionId: "missing", reviewVersion: "missing" },
+  ],
   ["PUT", "/api/med/labs/some-lab/verified", { verified: true, reviewVersion: "missing" }],
-  ["PUT", "/api/med/labs/some-lab/removed", { removed: true }],
-  ["PATCH", "/api/med/plans/some-plan", { status: "done" }],
+  ["PUT", "/api/med/labs/some-lab/removed", { removed: true, reviewVersion: "missing" }],
+  ["PATCH", "/api/med/plans/some-plan", { status: "done", reviewVersion: "missing" }],
   ["PUT", "/api/med/plans/some-plan/verified", { verified: true, reviewVersion: "missing" }],
-  ["PUT", "/api/med/plans/some-plan/removed", { removed: true }],
+  ["PUT", "/api/med/plans/some-plan/removed", { removed: true, reviewVersion: "missing" }],
   ["POST", "/api/med/notes/some-note/verify", { labs: [], plans: [] }],
   ["POST", "/api/med/notes/some-note/unverify", { labs: [], plans: [] }],
-  ["PUT", "/api/med/notes/some-note/question-handled", { handled: true }],
-  ["POST", "/api/med/notes/some-note/inbox", undefined],
+  ["PUT", "/api/med/notes/some-note/question-handled", { handled: true, reviewVersion: "missing" }],
+  ["POST", "/api/med/notes/some-note/inbox", { reviewVersion: "missing" }],
 ] as const;
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("med HTTP routes", (it) => {
+  it.effect(
+    "shares Lab presets across authorized sessions and refuses stale or unauthorized edits",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* PatientStore.PatientStore;
+        const path = "/api/med/lab-views";
+        const anonymous = yield* serve(store, null);
+        const reader = yield* serve(store, [AuthOrchestrationReadScope]);
+        const operator = yield* serve(store, [AuthOrchestrationOperateScope]);
+        const editor = yield* serve(store, BOTH_SCOPES);
+        assert.strictEqual((yield* anonymous(path)).status, 401);
+        assert.strictEqual((yield* operator(path)).status, 403);
+        const first = yield* reader(path);
+        assert.strictEqual(first.status, 200);
+        assert.strictEqual(first.cacheControl, "no-store");
+        const save = { method: "PUT", body: { ...first.body.views, defaultId: "lipids" } };
+        for (const [call, expected] of [
+          [anonymous, 401],
+          [reader, 403],
+          [operator, 403],
+        ] as const) {
+          const response = yield* call(path, save);
+          assert.strictEqual(response.status, expected);
+          assert.strictEqual(response.cacheControl, "no-store");
+        }
+        assert.strictEqual((yield* editor(path, save)).status, 200);
+        assert.strictEqual((yield* editor(path, save)).status, 409);
+        const reloaded = yield* reader(path);
+        assert.strictEqual(reloaded.body.views.version, 1);
+        assert.strictEqual(reloaded.body.views.defaultId, "lipids");
+      }).pipe(Effect.provide(layerStore)),
+  );
+
   it.effect("answers no route without a credential, and no route the session's scopes miss", () =>
     Effect.gen(function* () {
       const store = yield* PatientStore.PatientStore;
@@ -228,7 +284,149 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("med HTTP routes"
     }).pipe(Effect.provide(layerStore)),
   );
 
-  it.effect("has no route that links a thread to a patient, whatever else it changes", () =>
+  it.effect(
+    "keeps original documents in the correct review, timeline and patient across reassignment",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* PatientStore.PatientStore;
+        const alice = yield* store.createPatient({ name: "Synthetic Alice" });
+        const bob = yield* store.createPatient({ name: "Synthetic Bob" });
+        const edit = yield* serve(store, BOTH_SCOPES);
+        const post = (path: string, body: unknown) => edit(path, { method: "POST", body });
+        const path = "/api/med/documents";
+        const files = [
+          {
+            name: "example.txt",
+            mediaType: "text/plain",
+            dataBase64: Base64.encode("LDL 103 mg/dL"),
+          },
+        ];
+        const date = "2026-12-15";
+        const inspected = yield* post(path + "/inspect", { files });
+        assert.strictEqual(inspected.status, 200);
+        assert.lengthOf(inspected.body.labs, 1);
+        const pending = yield* post(path, {
+          files,
+          title: "Synthetic lab",
+          kind: "lab_sheet",
+          summary: "",
+          date,
+          sourceVersion: inspected.body.sourceVersion,
+          patientId: null,
+          patientVersion: null,
+          confirmed: true,
+          labs: [{ ...inspected.body.labs[0], collected: date }],
+        });
+        assert.strictEqual(pending.status, 200);
+        const { noteId, noteVersion } = pending.body;
+        const inbox = (yield* edit("/api/med/needs-you")).body.inbox;
+        assert.deepInclude(inbox[0], {
+          id: noteId,
+          hasDocument: true,
+          kind: "lab_sheet",
+          reviewVersion: noteVersion,
+        });
+        assert.notInclude(JSON.stringify(inbox), files[0]!.dataBase64);
+        const assigned = yield* post("/api/med/identity/confirm", {
+          threadId: null,
+          threadVersion: null,
+          noteId,
+          noteVersion,
+          confirmed: true,
+          target: { patientId: alice.id, patientVersion: alice.reviewVersion },
+        });
+        assert.strictEqual(assigned.status, 200);
+        const source = path + "/" + noteId + "/source";
+        assert.strictEqual((yield* post(source, { patientId: null, noteVersion })).status, 409);
+        const record = (yield* edit("/api/med/patients/" + alice.id + "/record")).body;
+        const current = record.notes[0];
+        assert.isTrue(current.hasDocument);
+        assert.strictEqual(record.labs[0].status, "draft");
+        assert.isEmpty((yield* edit("/api/med/patients/" + bob.id + "/record")).body.notes);
+        const timeline = (yield* edit("/api/med/timeline/patients/" + alice.id)).body;
+        assert.deepInclude(timeline.attachments[0], { noteId, reportFiles: 1 });
+        const readOnly = yield* serve(store, [AuthOrchestrationReadScope]);
+        const preview = yield* readOnly(source, {
+          method: "POST",
+          body: { patientId: alice.id, noteVersion: current.reviewVersion },
+        });
+        assert.strictEqual(preview.cacheControl, "no-store");
+        assert.deepStrictEqual(preview.body.files, files);
+        assert.strictEqual(
+          (yield* post(source, { patientId: bob.id, noteVersion: current.reviewVersion })).status,
+          409,
+        );
+        const sql = yield* MedDatabase.MedDatabase;
+        const entries = yield* sql<{ entity: string; actor: string }>`SELECT * FROM clinical_audit`;
+        assert.isTrue(entries.some((row) => row.entity === "document" && row.actor === "doctor"));
+        assert.notMatch(JSON.stringify(entries), /Synthetic|example\.txt|LDL|mg\/dL/);
+      }).pipe(Effect.provide(layerStore)),
+  );
+
+  it.effect("requires explicit confirmation and fresh identities, including after unlinking", () =>
+    Effect.gen(function* () {
+      const store = yield* PatientStore.PatientStore;
+      const { wayan, made, inboxNote } = yield* seed(store);
+      const editor = yield* serve(store, BOTH_SCOPES);
+      const path = "/api/med/identity/confirm";
+      const identity = "/api/med/threads/thread-2/identity";
+      const payload = {
+        confirmed: true,
+        threadId: "thread-2",
+        threadVersion: null,
+        noteId: inboxNote.id,
+        noteVersion: inboxNote.reviewVersion,
+        target: { patientId: wayan.id, patientVersion: wayan.reviewVersion },
+      };
+      const send = (body: unknown) => editor(path, { method: "POST", body });
+      for (const scopes of [null, [AuthOrchestrationReadScope], [AuthOrchestrationOperateScope]]) {
+        const denied = yield* serve(store, scopes);
+        assert.strictEqual(
+          (yield* denied(path, { method: "POST", body: payload })).status,
+          scopes ? 403 : 401,
+        );
+      }
+      assert.strictEqual((yield* send({ ...payload, confirmed: false })).status, 400);
+      assert.strictEqual((yield* send({ ...payload, threadId: "missing" })).status, 422);
+      assert.strictEqual((yield* send({ ...payload, noteVersion: "old" })).status, 409);
+      assert.isNull((yield* editor(identity)).body.patient);
+      const response = yield* send(payload);
+      assert.strictEqual(response.status, 200);
+      assert.strictEqual(response.cacheControl, "no-store");
+      assert.strictEqual(response.body.patientId, wayan.id);
+      const sql = yield* MedDatabase.MedDatabase;
+      const actors = yield* sql<{
+        actor: string;
+      }>`SELECT DISTINCT actor FROM clinical_audit WHERE entity = 'thread' AND actor <> 'system'`;
+      assert.deepStrictEqual(actors, [{ actor: "doctor" }]);
+      const linked = (yield* editor(identity)).body;
+      assert.strictEqual(linked.patient.id, wayan.id);
+      const unlink = {
+        confirmed: true,
+        threadId: "thread-2",
+        threadVersion: linked.threadVersion,
+        patientVersion: wayan.reviewVersion,
+        patientId: wayan.id,
+      };
+      const detach = () => editor("/api/med/identity/unlink", { method: "POST", body: unlink });
+      assert.strictEqual((yield* detach()).status, 200);
+      assert.strictEqual((yield* detach()).status, 409);
+      const detached = (yield* editor(identity)).body;
+      assert.isNull(detached.patient);
+      assert.strictEqual(
+        (yield* send({
+          confirmed: true,
+          threadId: "thread-2",
+          threadVersion: detached.threadVersion,
+          target: { patientId: made.id, patientVersion: made.reviewVersion },
+        })).status,
+        409,
+      );
+      assert.isNull((yield* editor(identity)).body.patient);
+    }).pipe(Effect.provide(layerStore)),
+  );
+
+  it.effect("keeps implicit linking out of all ordinary patient and note changes", () =>
     Effect.gen(function* () {
       const store = yield* PatientStore.PatientStore;
       const { wayan, made } = yield* seed(store);
@@ -239,21 +437,34 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("med HTTP routes"
       });
       assert.deepStrictEqual(routes.toSorted(), [
         "GET /api/med/counts",
+        "GET /api/med/lab-views",
         "GET /api/med/needs-you",
         "GET /api/med/patients",
         "GET /api/med/patients/:patientId",
         "GET /api/med/patients/:patientId/record",
         "GET /api/med/patients/:patientId/removed",
         "GET /api/med/thread-patients",
+        "GET /api/med/threads/:threadId/identity",
         "GET /api/med/threads/:threadId/patient",
+        "GET /api/med/timeline/day/:day",
+        "GET /api/med/timeline/patients/:patientId",
         "GET /api/med/upcoming",
         "PATCH /api/med/labs/:labId",
         "PATCH /api/med/patients/:patientId",
         "PATCH /api/med/plans/:planId",
+        "PATCH /api/med/timeline/plans/:planId",
+        "POST /api/med/documents",
+        "POST /api/med/documents/:noteId/drafts",
+        "POST /api/med/documents/:noteId/source",
+        "POST /api/med/documents/inspect",
+        "POST /api/med/identity/confirm",
+        "POST /api/med/identity/unlink",
         "POST /api/med/labs/:labId/undo-correction",
         "POST /api/med/notes/:noteId/inbox",
         "POST /api/med/notes/:noteId/unverify",
         "POST /api/med/notes/:noteId/verify",
+        "POST /api/med/timeline/patients/:patientId/plans",
+        "PUT /api/med/lab-views",
         "PUT /api/med/labs/:labId/removed",
         "PUT /api/med/labs/:labId/verified",
         "PUT /api/med/notes/:noteId/question-handled",
@@ -263,9 +474,21 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("med HTTP routes"
       // Every route that changes something is listed with the others that are tried below.
       assert.deepStrictEqual(
         routes.filter((route) => !route.startsWith("GET ")).toSorted(),
-        WRITE_ROUTES.map(
-          ([method, path]) => `${method} ${path.replace(/some-(\w+)/, ":$1Id")}`,
-        ).toSorted(),
+        [
+          "POST /api/med/identity/confirm",
+          "POST /api/med/identity/unlink",
+          "PUT /api/med/lab-views",
+          // Source is a non-cacheable POST. The two feature suites also test each scope.
+          "POST /api/med/timeline/patients/:patientId/plans",
+          "PATCH /api/med/timeline/plans/:planId",
+          "POST /api/med/documents",
+          "POST /api/med/documents/inspect",
+          "POST /api/med/documents/:noteId/source",
+          "POST /api/med/documents/:noteId/drafts",
+          ...WRITE_ROUTES.map(
+            ([method, path]) => `${method} ${path.replace(/some-(\w+)/, ":$1Id")}`,
+          ),
+        ].toSorted(),
       );
 
       // The request the patient pages once sent, and its neighbours, from a session that may do all.
@@ -304,16 +527,21 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("med HTTP routes"
           body && "reviewVersion" in body
             ? {
                 ...body,
-                reviewVersion: path.includes("/labs/")
-                  ? lab?.reviewVersion
-                  : (yield* store.listPlans({ patientId: wayan.id }))[0]?.reviewVersion,
+                reviewVersion: path.includes("/patients/")
+                  ? wayan.reviewVersion
+                  : path.includes("/notes/")
+                    ? (yield* store.getPatientHome(wayan.id)).notes.find((item) => item.id === note)
+                        ?.reviewVersion
+                    : path.includes("/labs/")
+                      ? (yield* store.listLabs({ patientId: wayan.id }))[0]?.reviewVersion
+                      : (yield* store.listPlans({ patientId: wayan.id }))[0]?.reviewVersion,
               }
             : body;
         const response = yield* call(real(path), { method, body: payload });
         // The one refusal: nothing was corrected, so there is no correction to undo.
         assert.deepStrictEqual(
           [path, response.status],
-          [path, path.endsWith("undo-correction") ? 422 : 200],
+          [path, path.endsWith("undo-correction") ? 409 : 200],
         );
       }
       assert.strictEqual((yield* store.listNeedsYou()).inbox.length, 2);
@@ -321,6 +549,99 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("med HTTP routes"
         [yield* linked("thread-1"), yield* linked("thread-2"), yield* linked("thread-9")],
         [wayan.id, null, null],
       );
+    }).pipe(Effect.provide(layerStore)),
+  );
+
+  it.effect("rejects stale removal, plan edits and question handling after reassignment", () =>
+    Effect.gen(function* () {
+      const store = yield* PatientStore.PatientStore;
+      const { wayan, note } = yield* seed(store);
+      const call = yield* serve(store, BOTH_SCOPES);
+      const [lab] = yield* store.listLabs({ patientId: wayan.id });
+      const [plan] = yield* store.listPlans({ patientId: wayan.id });
+      const current = (yield* store.getPatientHome(wayan.id)).notes[0]!;
+      const requests = [
+        ["PUT", `/api/med/labs/${lab!.id}/removed`, { removed: true }, lab!.reviewVersion],
+        ["PUT", `/api/med/plans/${plan!.id}/removed`, { removed: true }, plan!.reviewVersion],
+        ["PATCH", `/api/med/plans/${plan!.id}`, { title: "Older edit" }, plan!.reviewVersion],
+        [
+          "PUT",
+          `/api/med/notes/${note.id}/question-handled`,
+          { handled: true },
+          current.reviewVersion,
+        ],
+      ] as const;
+      yield* store.moveNoteToInbox({ noteId: note.id, reviewVersion: current.reviewVersion });
+      for (const [method, path, body, reviewVersion] of requests) {
+        const stale = yield* call(path, { method, body: { ...body, reviewVersion } });
+        assert.deepStrictEqual(
+          [path, stale.status, stale.body._tag],
+          [path, 409, "MedChangedSinceError"],
+        );
+        assert.strictEqual((yield* call(path, { method, body })).status, 400);
+      }
+      const inbox = (yield* store.listNeedsYou()).inbox.find((item) => item.id === note.id)!;
+      assert.strictEqual(inbox.needsYouHandledAt, null);
+      assert.strictEqual(inbox.draftLabRows.length, 1);
+      assert.strictEqual(inbox.draftPlanRows[0]?.title, "Clinic visit");
+    }).pipe(Effect.provide(layerStore)),
+  );
+
+  it.effect("keeps a newly verified result when a correction toast is stale", () =>
+    Effect.gen(function* () {
+      const store = yield* PatientStore.PatientStore;
+      const { wayan } = yield* seed(store);
+      const call = yield* serve(store, BOTH_SCOPES);
+      const lab = (yield* store.listLabs({ patientId: wayan.id }))[0]!;
+      const path = `/api/med/labs/${lab.id}`;
+      const edit = yield* call(path, {
+        method: "PATCH",
+        body: { reviewVersion: lab.reviewVersion, valueText: "83", value: 83 },
+      });
+      const { reviewVersion, revisions } = edit.body;
+      const verified = yield* call(path + "/verified", {
+        method: "PUT",
+        body: { reviewVersion, verified: true },
+      });
+      assert.strictEqual(verified.status, 200);
+      const undo = (body: unknown) => call(path + "/undo-correction", { method: "POST", body });
+      assert.strictEqual((yield* undo({ revisionId: revisions[0].id, reviewVersion })).status, 409);
+      assert.strictEqual((yield* undo({ revisionId: revisions[0].id })).status, 400);
+      assert.strictEqual((yield* undo({ reviewVersion: verified.body.reviewVersion })).status, 400);
+      assert.deepInclude((yield* store.listLabs({ patientId: wayan.id }))[0]!, {
+        valueText: "83",
+        status: "verified",
+        reviewVersion: verified.body.reviewVersion,
+      });
+    }).pipe(Effect.provide(layerStore)),
+  );
+
+  it.effect("refuses an old question or undo after a new question arrives", () =>
+    Effect.gen(function* () {
+      const store = yield* PatientStore.PatientStore;
+      const { wayan, note } = yield* seed(store);
+      const call = yield* serve(store, BOTH_SCOPES);
+      const read = store.getPatientHome(wayan.id).pipe(Effect.map((home) => home.notes[0]!));
+      const act = (handled: boolean, reviewVersion: string) =>
+        call(`/api/med/notes/${note.id}/question-handled`, {
+          method: "PUT",
+          body: { handled, reviewVersion },
+        });
+      const before = yield* read;
+      const handled = yield* act(true, before.reviewVersion);
+      assert.strictEqual(handled.status, 200);
+      yield* store.fileFromThread({
+        patientId: wayan.id,
+        threadId: "thread-1",
+        title: note.title,
+        date: note.date,
+        needsYou: "Please review this additional question.",
+      });
+      assert.strictEqual((yield* act(true, before.reviewVersion)).status, 409);
+      assert.strictEqual((yield* act(false, handled.body.reviewVersion)).status, 409);
+      const next = yield* read;
+      assert.isNull(next.needsYouHandledAt);
+      assert.include(next.needsYou, "additional question");
     }).pipe(Effect.provide(layerStore)),
   );
 
@@ -337,7 +658,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("med HTTP routes"
 
       const corrected = yield* call(path, {
         method: "PATCH",
-        body: { value: 87, valueText: "87", flag: "normal" },
+        body: { reviewVersion: lab.reviewVersion, value: 87, valueText: "87", flag: "normal" },
       });
       assert.strictEqual(corrected.status, 200);
       assert.deepInclude(corrected.body, {
@@ -388,17 +709,23 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("med HTTP routes"
       );
       assert.deepStrictEqual(yield* stored, [["87", "verified"]]);
       assert.strictEqual((yield* store.getPatient(wayan.id)).status, "active");
-      yield* call(`${path}/verified`, {
+      const unverified = yield* call(`${path}/verified`, {
         method: "PUT",
         body: { verified: false, reviewVersion: verified.body.reviewVersion },
       });
       assert.deepStrictEqual(yield* stored, [["87", "draft"]]);
 
-      const removed = yield* call(`${path}/removed`, { method: "PUT", body: { removed: true } });
+      const removed = yield* call(`${path}/removed`, {
+        method: "PUT",
+        body: { removed: true, reviewVersion: unverified.body.reviewVersion },
+      });
       assert.deepStrictEqual([removed.status, removed.body.removed], [200, true]);
       assert.deepStrictEqual(yield* stored, []);
       assert.strictEqual(
-        (yield* call(path, { method: "PATCH", body: { unit: "mg/dl" } })).status,
+        (yield* call(path, {
+          method: "PATCH",
+          body: { reviewVersion: lab.reviewVersion, unit: "mg/dl" },
+        })).status,
         404,
       );
       // The list that puts a removed row back names it as the Labs surface does.
@@ -424,9 +751,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("med HTTP routes"
         plans: [],
       });
       assert.strictEqual((yield* call("/api/med/patients/nobody/removed")).status, 404);
-      yield* call(`${path}/removed`, {
+      const putBack = yield* call(`${path}/removed`, {
         method: "PUT",
-        body: { removed: false, ifUpdatedAt: removed.body.updatedAt },
+        body: {
+          removed: false,
+          reviewVersion: removed.body.reviewVersion,
+          ifUpdatedAt: removed.body.updatedAt,
+        },
       });
       assert.deepStrictEqual(yield* stored, [["87", "draft"]]);
 
@@ -435,48 +766,62 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("med HTTP routes"
       const late = { _tag: "MedChangedSinceError", row: "lab", id: lab.id };
       const lateRemoval = yield* call(`${path}/removed`, {
         method: "PUT",
-        body: { removed: true, ifUpdatedAt: "2026-01-01T00:00:00.000Z" },
+        body: {
+          removed: true,
+          reviewVersion: putBack.body.reviewVersion,
+          ifUpdatedAt: "2026-01-01T00:00:00.000Z",
+        },
       });
       assert.deepStrictEqual([lateRemoval.status, lateRemoval.body], [409, late]);
       const lateUndo = yield* call(`${path}/undo-correction`, {
         method: "POST",
-        body: { revisionId: "another-correction" },
+        body: { revisionId: "another-correction", reviewVersion: putBack.body.reviewVersion },
       });
       assert.deepStrictEqual([lateUndo.status, lateUndo.body], [409, late]);
-      const mismatch = yield* call(path, { method: "PATCH", body: { valueText: "165" } });
+      const [restored] = yield* store.listLabs({ patientId: wayan.id });
+      const mismatch = yield* call(path, {
+        method: "PATCH",
+        body: { reviewVersion: restored!.reviewVersion, valueText: "165" },
+      });
       assert.deepStrictEqual([mismatch.status, mismatch.body.reason.includes("165")], [422, false]);
       assert.deepStrictEqual(yield* stored, [["87", "draft"]]);
 
       const undone = yield* call(`${path}/undo-correction`, {
         method: "POST",
-        body: { revisionId: corrected.body.revisions[0].id },
+        body: {
+          revisionId: corrected.body.revisions[0].id,
+          reviewVersion: putBack.body.reviewVersion,
+        },
       });
       assert.deepInclude(undone.body, { value: 78, valueText: "78", flag: null, revisions: [] });
-      const nothingToUndo = yield* call(`${path}/undo-correction`, { method: "POST", body: {} });
-      assert.deepStrictEqual(
-        [nothingToUndo.status, nothingToUndo.body],
-        [
-          422,
-          {
-            _tag: "MedRefusedError",
-            reason: `Lab result ${lab.id} has no correction to undo.`,
-          },
-        ],
-      );
+      const nothingToUndo = yield* call(`${path}/undo-correction`, {
+        method: "POST",
+        body: {
+          revisionId: corrected.body.revisions[0].id,
+          reviewVersion: undone.body.reviewVersion,
+        },
+      });
+      assert.deepStrictEqual([nothingToUndo.status, nothingToUndo.body], [409, late]);
 
       // A refusal names the field, and a value of the wrong kind never reaches the store.
-      const badDate = yield* call(path, { method: "PATCH", body: { collected: "6 Nov" } });
+      const badDate = yield* call(path, {
+        method: "PATCH",
+        body: { reviewVersion: undone.body.reviewVersion, collected: "6 Nov" },
+      });
       assert.deepStrictEqual(
         [badDate.status, badDate.body.reason],
         [422, "collected must be a calendar date written as YYYY-MM-DD."],
       );
       assert.strictEqual(
-        (yield* call(path, { method: "PATCH", body: { value: "high" } })).status,
+        (yield* call(path, {
+          method: "PATCH",
+          body: { reviewVersion: undone.body.reviewVersion, value: "high" },
+        })).status,
         400,
       );
       const missing = yield* call("/api/med/labs/no-such-lab", {
         method: "PATCH",
-        body: { unit: "mg/dL" },
+        body: { reviewVersion: "missing", unit: "mg/dL" },
       });
       assert.deepStrictEqual(
         [missing.status, missing.body],
@@ -493,7 +838,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("med HTTP routes"
       const call = yield* serve(store, BOTH_SCOPES);
       const plan = (yield* store.listPlans({ patientId: wayan.id }))[0]!;
       const path = `/api/med/plans/${plan.id}`;
-      const change = (body: unknown) => call(path, { method: "PATCH", body });
+      const change = (body: Record<string, unknown>) =>
+        Effect.gen(function* () {
+          const [current] = yield* store.listPlans({ patientId: wayan.id });
+          return yield* call(path, {
+            method: "PATCH",
+            body: { reviewVersion: current!.reviewVersion, ...body },
+          });
+        });
 
       const done = yield* change({ status: "done", doneOn: "2026-11-13" });
       assert.deepStrictEqual(
@@ -545,9 +897,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("med HTTP routes"
       assert.deepStrictEqual([verified.status, verified.body.verified], [200, true]);
       assert.strictEqual((yield* store.listPlans({ patientId: wayan.id }))[0]?.status, "planned");
 
-      yield* call(`${path}/removed`, { method: "PUT", body: { removed: true } });
+      const removed = yield* call(`${path}/removed`, {
+        method: "PUT",
+        body: { removed: true, reviewVersion: verified.body.reviewVersion },
+      });
       assert.deepStrictEqual((yield* call(`/api/med/patients/${wayan.id}`)).body.upcomingPlans, []);
-      yield* call(`${path}/removed`, { method: "PUT", body: { removed: false } });
+      yield* call(`${path}/removed`, {
+        method: "PUT",
+        body: { removed: false, reviewVersion: removed.body.reviewVersion },
+      });
       assert.lengthOf((yield* call(`/api/med/patients/${wayan.id}`)).body.upcomingPlans, 1);
 
       // The patient's page says how many drafts each note still holds, which is what it offers to verify.
@@ -587,8 +945,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("med HTTP routes"
       assert.strictEqual((yield* verifyNote(note.id, selection)).status, 409);
 
       // A question marked as handled leaves Needs you and stays on the note.
-      const handle = (handled: boolean) =>
-        call(`/api/med/notes/${note.id}/question-handled`, { method: "PUT", body: { handled } });
+      const handle = (handled: boolean, reviewVersion: string) =>
+        call(`/api/med/notes/${note.id}/question-handled`, {
+          method: "PUT",
+          body: { handled, reviewVersion },
+        });
       const refreshed = (yield* call(`/api/med/patients/${wayan.id}`)).body.notes[0].draftLabRows;
       const againVerified = yield* verifyNote(note.id, {
         labs: [{ id: refreshed[0].id, reviewVersion: refreshed[0].reviewVersion }],
@@ -601,12 +962,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("med HTTP routes"
       });
       assert.strictEqual(oldUndo.status, 409);
       assert.strictEqual((yield* call("/api/med/counts")).body.needsYou, 1);
-      assert.deepStrictEqual((yield* handle(true)).body, { handled: true });
+      const latest = (yield* store.getPatientHome(wayan.id)).notes[0]!;
+      const answered = yield* handle(true, latest.reviewVersion);
+      assert.isTrue(answered.body.handled);
       assert.strictEqual((yield* call("/api/med/counts")).body.needsYou, 0);
       const handledNote = (yield* call(`/api/med/patients/${wayan.id}`)).body.notes[0];
       assert.strictEqual(handledNote.needsYou, "Is the unit mg/dL?");
       assert.isString(handledNote.needsYouHandledAt);
-      yield* handle(false);
+      yield* handle(false, answered.body.reviewVersion);
       assert.strictEqual((yield* call("/api/med/counts")).body.needsYou, 1);
 
       const inInbox = yield* verifyNote(inboxNote.id, { labs: [], plans: [] });
@@ -615,9 +978,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("med HTTP routes"
         [422, `Note ${inboxNote.id} is in the Inbox; move it to a patient before verifying it.`],
       );
 
+      const stale = yield* call(`/api/med/notes/${note.id}/inbox`, {
+        method: "POST",
+        body: { reviewVersion: note.reviewVersion },
+      });
+      assert.strictEqual(stale.status, 409);
+      const fresh = (yield* store.getPatientHome(wayan.id)).notes[0]!;
       const moved = yield* call(`/api/med/notes/${note.id}/inbox`, {
         method: "POST",
-        body: undefined,
+        body: { reviewVersion: fresh.reviewVersion },
       });
       assert.deepStrictEqual([moved.status, moved.body], [200, { noteId: note.id }]);
       assert.deepStrictEqual(
@@ -626,7 +995,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("med HTTP routes"
       );
       const again = yield* call(`/api/med/notes/${note.id}/inbox`, {
         method: "POST",
-        body: undefined,
+        body: {
+          reviewVersion: (yield* store.listNeedsYou()).inbox.find((item) => item.id === note.id)!
+            .reviewVersion,
+        },
       });
       assert.deepStrictEqual(
         [again.status, again.body.reason],
@@ -634,7 +1006,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("med HTTP routes"
       );
       const missing = yield* call("/api/med/notes/no-such-note/inbox", {
         method: "POST",
-        body: undefined,
+        body: { reviewVersion: "missing" },
       });
       assert.deepStrictEqual(
         [missing.status, missing.body],
@@ -643,13 +1015,61 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("med HTTP routes"
     }).pipe(Effect.provide(layerStore)),
   );
 
+  it.effect("rejects stale or missing reviews before archiving, unlinking or correcting", () =>
+    Effect.gen(function* () {
+      const store = yield* PatientStore.PatientStore;
+      const { wayan } = yield* seed(store);
+      const call = yield* serve(store, BOTH_SCOPES);
+      const patient = "/api/med/patients/" + wayan.id;
+      const link = yield* store.getThreadIdentity("thread-1");
+      const [lab] = yield* store.listLabs({ patientId: wayan.id });
+      const patch = (path: string, body: object) => call(path, { method: "PATCH", body });
+      const path = "/api/med/labs/" + lab!.id;
+      const change = { reviewVersion: lab!.reviewVersion, value: 87 };
+      assert.strictEqual((yield* patch(path, change)).status, 200);
+      assert.strictEqual((yield* patch(path, { ...change, value: 90 })).status, 409);
+      assert.strictEqual((yield* patch(path, { value: 91 })).status, 400);
+      assert.strictEqual((yield* store.listLabs({ patientId: wayan.id }))[0]!.value, 87);
+      const reviewVersion = wayan.reviewVersion;
+      assert.strictEqual((yield* patch(patient, { reviewVersion, name: "Example B" })).status, 200);
+      assert.strictEqual((yield* patch(patient, { reviewVersion, archived: true })).status, 409);
+      assert.strictEqual((yield* patch(patient, { archived: true })).status, 400);
+      const unlink = {
+        confirmed: true,
+        threadId: "thread-1",
+        threadVersion: link.threadVersion,
+        patientId: wayan.id,
+      };
+      assert.strictEqual(
+        (yield* call("/api/med/identity/unlink", {
+          method: "POST",
+          body: { ...unlink, patientVersion: reviewVersion },
+        })).status,
+        409,
+      );
+      assert.strictEqual(
+        (yield* call("/api/med/identity/unlink", { method: "POST", body: unlink })).status,
+        400,
+      );
+      assert.strictEqual((yield* store.getThreadIdentity("thread-1")).patient?.name, "Example B");
+    }).pipe(Effect.provide(layerStore)),
+  );
+
   it.effect("edits a patient's details, archives and brings back, and keeps URNs apart", () =>
     Effect.gen(function* () {
       const store = yield* PatientStore.PatientStore;
       const { wayan, made } = yield* seed(store);
       const call = yield* serve(store, BOTH_SCOPES);
-      const edit = (patientId: string, body: unknown) =>
-        call(`/api/med/patients/${patientId}`, { method: "PATCH", body });
+      const edit = Effect.fnUntraced(function* (patientId: string, body: object) {
+        const reviewVersion =
+          patientId === "no-such-patient"
+            ? "missing"
+            : (yield* store.getPatient(patientId)).reviewVersion;
+        return yield* call(`/api/med/patients/${patientId}`, {
+          method: "PATCH",
+          body: { ...body, reviewVersion },
+        });
+      });
 
       const edited = yield* edit(wayan.id, {
         name: "I Wayan Sudarma, S.H.",
@@ -738,25 +1158,40 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("med HTTP routes"
 
       yield* call(`/api/med/patients/${wayan.id}`, {
         method: "PATCH",
-        body: { name: `Ni Luh ${secret}`, urn: "00-55-66-77", diagnoses: `${secret}: migraine` },
+        body: {
+          reviewVersion: wayan.reviewVersion,
+          name: `Ni Luh ${secret}`,
+          urn: "00-55-66-77",
+          diagnoses: `${secret}: migraine`,
+        },
       });
       const taken = yield* call(`/api/med/patients/${made.id}`, {
         method: "PATCH",
-        body: { urn: "00-55-66-77" },
+        body: { reviewVersion: made.reviewVersion, urn: "00-55-66-77" },
       });
       assert.strictEqual(taken.body.patientName, `Ni Luh ${secret}`);
       yield* call(`/api/med/labs/${lab.id}`, {
         method: "PATCH",
-        body: { value: 87, valueText: `87 (${secret})` },
+        body: { reviewVersion: lab.reviewVersion, value: 87, valueText: `87 (${secret})` },
       });
       yield* call(`/api/med/labs/${lab.id}`, {
         method: "PATCH",
-        body: { collected: `when ${secret} came` },
+        body: {
+          reviewVersion: (yield* store.listLabs({ patientId: wayan.id }))[0]!.reviewVersion,
+          collected: `when ${secret} came`,
+        },
       });
-      yield* call(`/api/med/labs/${lab.id}`, { method: "PATCH", body: { value: secret } });
+      yield* call(`/api/med/labs/${lab.id}`, {
+        method: "PATCH",
+        body: { reviewVersion: lab.reviewVersion, value: secret },
+      });
       yield* call(`/api/med/plans/${plan.id}`, {
         method: "PATCH",
-        body: { title: `Visit of ${secret}`, doneOn: `the day ${secret} came` },
+        body: {
+          reviewVersion: plan.reviewVersion,
+          title: `Visit of ${secret}`,
+          doneOn: `the day ${secret} came`,
+        },
       });
 
       const recorded = JSON.stringify(
@@ -788,6 +1223,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("med HTTP routes"
         const get = yield* serve(store, [AuthOrchestrationReadScope]);
         const wayanSummary = {
           id: wayan.id,
+          reviewVersion: wayan.reviewVersion,
           name: "I Wayan Sudarma",
           urn: "00-45-67-89",
           status: "new",
@@ -796,6 +1232,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("med HTTP routes"
         };
         const waitingNote = {
           id: note.id,
+          reviewVersion: note.reviewVersion,
+          hasDocument: false,
+          kind: "chat",
           threadId: "thread-1",
           title: "Labs 6 Nov",
           date: "2026-11-06",
@@ -857,6 +1296,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("med HTTP routes"
         assert.deepStrictEqual(directory.body.patients, [
           {
             id: made.id,
+            reviewVersion: made.reviewVersion,
             name: "Ni Made Ayu",
             urn: null,
             status: "new",
@@ -866,6 +1306,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("med HTTP routes"
           wayanSummary,
           {
             id: ketut.id,
+            reviewVersion: ketut.reviewVersion,
             name: "Ketut Rai",
             urn: null,
             status: "new",
@@ -904,6 +1345,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("med HTTP routes"
           inbox: [
             {
               id: inboxNote.id,
+              reviewVersion: inboxNote.reviewVersion,
+              hasDocument: false,
+              kind: "chat",
               threadId: "thread-2",
               title: "Unknown patient",
               date: "2026-11-10",
@@ -987,7 +1431,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("med HTTP routes"
     Effect.gen(function* () {
       const store = yield* PatientStore.PatientStore;
       const { wayan, note } = yield* seed(store);
-      yield* store.fileFromThread({
+      const earlier = yield* store.fileFromThread({
         threadId: "thread-4",
         patientId: null,
         title: "Labs 16 Oct",
@@ -1009,9 +1453,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("med HTTP routes"
           },
         ],
       });
-      const earlier = yield* store.moveThreadNoteToPatient({
+      yield* store.confirmIdentity({
         threadId: "thread-4",
-        patientId: wayan.id,
+        threadVersion: null,
+        noteId: earlier.note.id,
+        noteVersion: earlier.note.reviewVersion,
+        target: { patientId: wayan.id, patientVersion: wayan.reviewVersion },
       });
       yield* store.verifyNote(earlier.note.id);
       const stored = yield* store.getPatientRecord({ patientId: wayan.id });
@@ -1102,10 +1549,26 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("med HTTP routes"
           ],
         ],
       );
-      // The comparison is the store's: the route passes its numbers on and computes none.
-      const latest = stored.labs.at(-1);
-      assert.isTrue(latest?.valueInBaselineUnit != null && latest.changeFromBaseline != null);
+      // A draft is never compared, even if this patient has a verified baseline.
+      const draft = stored.labs.at(-1)!;
       assert.deepInclude(record.labs.at(-1), {
+        value: 78,
+        valueInBaselineUnit: null,
+        changeFromBaseline: null,
+        changePercent: null,
+        changeUnit: null,
+        notCompared: null,
+      });
+      yield* store.setLabVerified({
+        labId: draft.id,
+        verified: true,
+        reviewVersion: draft.reviewVersion,
+      });
+      const latest = (yield* store.getPatientRecord({ patientId: wayan.id })).labs.at(-1);
+      const verified = (yield* get(`/api/med/patients/${wayan.id}/record`)).body;
+      // The route passes on the store's comparison and computes none.
+      assert.isTrue(latest?.valueInBaselineUnit != null && latest.changeFromBaseline != null);
+      assert.deepInclude(verified.labs.at(-1), {
         value: 78,
         valueInBaselineUnit: latest?.valueInBaselineUnit,
         changeFromBaseline: latest?.changeFromBaseline,
@@ -1125,6 +1588,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("med HTTP routes"
         ],
       );
       assert.notProperty(record.notes[0], "files");
+      assert.strictEqual(record.notes[0].kind, stored.notes[0]?.kind);
     }).pipe(Effect.provide(layerStore)),
   );
 });

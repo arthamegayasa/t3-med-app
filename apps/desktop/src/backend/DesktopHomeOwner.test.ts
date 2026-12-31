@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -171,6 +172,38 @@ describe("DesktopHomeOwner.reclaimHomeFromSshServer", () => {
 });
 
 describe("DesktopHomeOwner.awaitHomeAvailable", () => {
+  it.effect("never inspects an SSH owner for takeover in a private Linux profile", () =>
+    withTempHome((userdata) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const env = yield* DesktopEnvironment.DesktopEnvironment;
+        const held = new NodeSqlite.DatabaseSync(`${userdata}/server-owner.sqlite`);
+        held.exec("BEGIN EXCLUSIVE;");
+        let probes = 0;
+        try {
+          const reclaimed = yield* DesktopHomeOwner.reclaimHomeFromSshServer().pipe(
+            Effect.provideService(DesktopEnvironment.DesktopEnvironment, {
+              ...env,
+              privateLinux: "foreground",
+            }),
+            Effect.provideService(FileSystem.FileSystem, {
+              ...fs,
+              readFileString: (path, encoding) => {
+                probes++;
+                return fs.readFileString(path, encoding);
+              },
+            }),
+            Effect.scoped,
+          );
+          assert.isFalse(reclaimed);
+          assert.strictEqual(probes, 0);
+        } finally {
+          held.close();
+        }
+      }),
+    ),
+  );
+
   it.live("reclaims a server launched over SSH that records itself while startup waits", () =>
     withTempHome((userdata) =>
       Effect.gen(function* () {
@@ -220,4 +253,29 @@ describe("DesktopHomeOwner.awaitHomeAvailable", () => {
       }).pipe(Effect.scoped),
     ),
   );
+});
+
+describe("DesktopHomeOwner.homeOwnedMessage", () => {
+  it("identifies the Med owner without asking the user to uninstall a service", () => {
+    for (const serviceManaged of [true, false]) {
+      const message = DesktopHomeOwner.homeOwnedMessage(
+        Option.some({ pid: 24684, port: 3773, serviceManaged, serverVersion: "0.1.16" }),
+        "C:\\Users\\me\\.t3",
+      );
+      assert.include(message, "T3 Med");
+      assert.include(message, "PID 24684, port 3773, version 0.1.16");
+      assert.include(message, "Stop it and reopen T3 Med.");
+      assert.notInclude(message, "uninstall");
+    }
+  });
+
+  it("names a known home without suggesting CLI changes, and stays generic for an unknown home", () => {
+    const known = DesktopHomeOwner.unknownHomeOwnerMessage("/home/me/.t3");
+    assert.include(known, "/home/me/.t3");
+    assert.notInclude(known, "--base-dir");
+    assert.equal(
+      DesktopHomeOwner.unknownHomeOwnerMessage(null),
+      "Another server is using this data directory. Stop it and reopen T3 Med.",
+    );
+  });
 });

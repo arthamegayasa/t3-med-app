@@ -1,14 +1,15 @@
 import { assert, describe, it } from "@effect/vitest";
 import { isPatientToolCall, MED_MCP_SERVER_NAME, PATIENT_TOOL_NAMES } from "@t3tools/contracts/med";
-import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 import { PatientToolkit } from "../mcp/toolkits/patient/tools.ts";
-import * as ClaudeAdapterV2 from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ClaudeAdapter from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
 import { isPatientToolApproval } from "./toolApproval.ts";
 
-const SUPERVISED = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+const SUPERVISED = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
   runtimeMode: "approval-required",
   interactionMode: "default",
   cwd: "/workspace",
@@ -99,34 +100,68 @@ describe("the patient tools in a thread that asks before it acts", () => {
       browserToolsAvailable: false,
     };
 
-    it("asks for its own tools, and pre-approves the app's MCP server and nothing wider", () => {
-      const policy = ClaudeAdapterV2.claudeRuntimeQueryPolicyForRuntimePolicy(SUPERVISED);
+    it("pre-approves only the named patient tools for a supervised clinical session", () => {
+      const policy = ClaudeAdapter.claudeRuntimeQueryPolicyForRuntimePolicy(SUPERVISED);
       // `default` is the mode in which Claude asks before Bash, Write, WebFetch and MCP tools.
       assert.strictEqual(policy.permissionMode, "default");
       assert.isTrue(policy.installPermissionCallback);
       assert.isUndefined(policy.allowedTools);
 
-      const overrides = ClaudeAdapterV2.claudeMcpQueryOverrides({
+      const overrides = ClaudeAdapter.claudeMcpQueryOverrides({
         mcpSession,
         readOnlySandbox: false,
         ...(policy.allowedTools === undefined ? {} : { allowedTools: policy.allowedTools }),
       });
-      // One rule, for one server: the patient tools are that server's.
-      assert.deepStrictEqual(overrides.allowedTools, [`mcp__${MED_MCP_SERVER_NAME}__*`]);
+      const approved = PATIENT_TOOL_NAMES.map((name) => `mcp__${MED_MCP_SERVER_NAME}__${name}`);
+      assert.deepStrictEqual(overrides.allowedTools, approved);
       assert.deepStrictEqual(Object.keys(overrides.mcpServers ?? {}), [MED_MCP_SERVER_NAME]);
-      const prefix = (overrides.allowedTools?.[0] ?? "").slice(0, -1);
-      for (const tool of PATIENT_TOOL_NAMES) {
-        assert.isTrue(`mcp__${MED_MCP_SERVER_NAME}__${tool}`.startsWith(prefix), tool);
-      }
       for (const other of [
         "Bash",
         "Write",
         "Edit",
         "WebFetch",
+        "mcp__t3-code__*",
+        "mcp__t3-code__t3_thread_send",
+        "mcp__t3-code__send_to_user",
+        "mcp__t3-code__patient_file_export",
         "mcp__clinic-records__patient_file",
+        "mcp__t3-code-direct__patient_file",
       ]) {
-        assert.isFalse(other.startsWith(prefix), other);
+        assert.notInclude(overrides.allowedTools ?? [], other);
       }
+      const readOnly = ClaudeAdapter.claudeMcpQueryOverrides({ mcpSession, readOnlySandbox: true });
+      for (const tool of approved) assert.notInclude(readOnly.allowedTools ?? [], tool);
+
+      const options = ClaudeAdapter.makeClaudeQueryOptions({
+        modelSelection: { instanceId: mcpSession.providerInstanceId, model: "claude-sonnet-4-6" },
+        nativeThreadId: "native-thread",
+        resume: false,
+        cwd: SUPERVISED.cwd,
+        environment: {},
+        permissionMode: policy.permissionMode,
+        ...ClaudeAdapter.claudeMcpQueryOverrides({
+          mcpSession: {
+            ...mcpSession,
+            tools: {
+              servers: [
+                {
+                  name: "clinic-records",
+                  transport: { type: "http", url: "https://example.invalid/mcp", headers: [] },
+                },
+              ],
+              disabledSkills: [],
+              fingerprint: "synthetic",
+            },
+          },
+          readOnlySandbox: false,
+        }),
+      });
+      assert.strictEqual(options.permissionMode, "default");
+      assert.sameMembers(Object.keys(options.mcpServers ?? {}), [
+        MED_MCP_SERVER_NAME,
+        "clinic-records",
+      ]);
+      assert.deepStrictEqual(options.allowedTools, overrides.allowedTools);
     });
   });
 });

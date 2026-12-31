@@ -10,6 +10,7 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from "../components/ui/sidebar";
+import { T3MED } from "./t3med";
 import { countsAtom, useMedQuery } from "./medData";
 
 const ROWS = [
@@ -28,6 +29,14 @@ export function MedSidebarNav() {
   };
   return (
     <SidebarGroup>
+      {T3MED ? (
+        <div
+          data-med-alpha=""
+          className="mb-2 mt-3 px-2 text-xs font-semibold tracking-wide text-primary"
+        >
+          Clinical workspace
+        </div>
+      ) : null}
       <nav aria-label="Patients">
         <SidebarMenu>
           {ROWS.map(({ to, label, count, Icon, waits }) => {
@@ -54,6 +63,11 @@ export function MedSidebarNav() {
           })}
         </SidebarMenu>
       </nav>
+      {T3MED ? (
+        <div className="mt-4 border-t border-sidebar-border px-2 pt-3 text-xs text-sidebar-muted-foreground">
+          Recent chats
+        </div>
+      ) : null}
     </SidebarGroup>
   );
 }

@@ -25,8 +25,17 @@ import {
 import { resolveDefaultProjectRef, useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useProjects } from "../state/entities";
 import { useUiStateStore } from "../uiStateStore";
-import { caseFacts, discussionPrompt, intakePrompt, verifiedResults } from "./medBrief";
-import { useMedEnvironmentId } from "./medData";
+import {
+  briefPurposes,
+  type BriefPurpose,
+  type CaseFact,
+  caseFacts,
+  collectionInScope,
+  discussionPrompt,
+  intakePrompt,
+  verifiedResults,
+} from "./medBrief";
+import { useMedEnvironmentId, useToday } from "./medData";
 import { MedLink } from "./MedLink";
 import { formatDay, newChatPrompt, withSelection } from "./medLogic";
 import { valueLabel } from "./medPanelLogic";
@@ -45,6 +54,7 @@ function Reading({
   return (
     <div className="flex flex-col items-start gap-0.5 break-words whitespace-normal tabular-nums">
       <span>{valueLabel(lab)}</span>
+      {lab.drawRef ? <span className="text-xs wrap-anywhere">Draw · {lab.drawRef}</span> : null}
       <span className="text-muted-foreground text-xs">
         {environmentId && threadId ? (
           <MedLink
@@ -58,7 +68,7 @@ function Reading({
         ) : (
           date
         )}
-        {lab.flag === "high" || lab.flag === "low" ? ` · ${lab.flag}` : null}
+        {` · ${lab.flag ?? "flag unknown"}`}
       </span>
     </div>
   );
@@ -71,59 +81,88 @@ export function VerifiedResults({
   readonly home: MedPatientHome;
   readonly today: string;
 }) {
-  const pairs = verifiedResults(home);
-  if (pairs.length === 0) return null;
+  const pairs = verifiedResults(home, today);
+  const omitted = home.verifiedLabs.some(
+    (lab) =>
+      lab.patientId === home.patient.id &&
+      lab.status === "verified" &&
+      !collectionInScope(lab, today),
+  );
+  if (pairs.length === 0 && !omitted) return null;
+  const linked = new Set(home.threads.map((thread) => thread.threadId));
   const threads = new Map(home.notes.map((note) => [note.id, note.threadId]));
+  const reading = (lab: MedVerifiedLab) => {
+    const thread = threads.get(lab.noteId);
+    return (
+      <Reading lab={lab} today={today} threadId={thread && linked.has(thread) ? thread : null} />
+    );
+  };
   return (
     <section className="px-0.5">
-      <Table aria-label="Verified results" className="table-fixed">
-        <TableHeader>
-          <TableRow>
-            <TableHead>Test</TableHead>
-            <TableHead className="whitespace-normal">Latest verified</TableHead>
-            <TableHead className="whitespace-normal">Previous verified</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {pairs.map(({ latest, previous }) => (
-            <TableRow key={latest.labTestId}>
-              <TableCell className="break-words whitespace-normal">
-                <span className="font-medium">{latest.testName}</span>
-              </TableCell>
-              <TableCell>
-                <Reading lab={latest} today={today} threadId={threads.get(latest.noteId) ?? null} />
-              </TableCell>
-              <TableCell>
-                {previous ? (
-                  <Reading
-                    lab={previous}
-                    today={today}
-                    threadId={threads.get(previous.noteId) ?? null}
-                  />
-                ) : (
-                  <span className="text-xs">First result</span>
-                )}
-              </TableCell>
+      {omitted ? (
+        <p className="text-muted-foreground text-xs">
+          Results with missing, invalid or future collection dates are excluded. Check the source.
+        </p>
+      ) : null}
+      {pairs.length > 0 ? (
+        <Table aria-label="Verified results" className="table-fixed">
+          <TableHeader>
+            <TableRow>
+              <TableHead>Test</TableHead>
+              <TableHead className="whitespace-normal">Latest verified</TableHead>
+              <TableHead className="whitespace-normal">Previous verified</TableHead>
             </TableRow>
-          ))}
-        </TableBody>
-      </Table>
+          </TableHeader>
+          <TableBody>
+            {pairs.map(({ latest, previous, sameDay }) => (
+              <TableRow key={latest.labTestId}>
+                <TableCell className="break-words whitespace-normal">
+                  <span className="font-medium">{latest.testName}</span>
+                </TableCell>
+                {sameDay ? (
+                  <TableCell colSpan={2} className="whitespace-normal">
+                    <span className="text-muted-foreground text-xs">Same day · order unknown</span>
+                    {reading(latest)}
+                    {reading(sameDay)}
+                  </TableCell>
+                ) : (
+                  <>
+                    <TableCell>{reading(latest)}</TableCell>
+                    <TableCell>
+                      {previous ? (
+                        reading(previous)
+                      ) : (
+                        <span className="whitespace-normal text-xs">No earlier result shown</span>
+                      )}
+                    </TableCell>
+                  </>
+                )}
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      ) : null}
     </section>
   );
 }
 
 function DiscussCase({
   home,
+  facts,
+  today,
   onClose,
   onPrepare,
 }: {
   readonly home: MedPatientHome;
+  readonly facts: ReadonlyArray<CaseFact>;
+  readonly today: string;
   readonly onClose: () => void;
   readonly onPrepare: (prompt: string) => void;
 }) {
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
-  const facts = caseFacts(home);
-  const prompt = discussionPrompt(home, selected);
+  const [purpose, setPurpose] = useState<BriefPurpose>("question");
+  const visibleFacts = purpose === "compare" ? facts.filter((fact) => fact.comparable) : facts;
+  const prompt = discussionPrompt(home, selected, { purpose, today });
   return (
     <Dialog
       open
@@ -135,13 +174,35 @@ function DiscussCase({
         <DialogHeader>
           <DialogTitle>Discuss case</DialogTitle>
           <DialogDescription>
-            {home.patient.name} · URN {home.patient.urn}. Choose what to include in an editable
-            draft. Choose your model and review the draft before sending.
+            {home.patient.name} · URN {home.patient.urn} · {today} (local date). Only selected
+            excerpts and this identity go into the draft. Review the text and model before sending.
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
+          <div role="group" aria-label="Discussion purpose" className="flex flex-wrap gap-1.5">
+            {(["question", "summary", "visit", "compare"] as const).map((option) => (
+              <Button
+                key={option}
+                size="sm-touch"
+                variant={purpose === option ? "default" : "outline"}
+                aria-pressed={purpose === option}
+                onClick={() => {
+                  if (option === purpose) return;
+                  setPurpose(option);
+                  setSelected(new Set());
+                }}
+              >
+                {option === "question" ? "Ask a question" : briefPurposes[option]}
+              </Button>
+            ))}
+          </div>
+          <p className="mt-3 text-muted-foreground text-xs">
+            {purpose === "compare"
+              ? `${visibleFacts.length === 0 ? "No comparable pairs. " : ""}Choose verified numeric results on different dates with matching units.`
+              : "Select recorded facts and plans. Draft results and draft plans stay out."}
+          </p>
           <ul className="m-0 flex list-none flex-col divide-y p-0">
-            {facts.map((fact) => (
+            {visibleFacts.map((fact) => (
               <li key={fact.key}>
                 <label className="flex cursor-pointer items-start gap-2.5 py-2.5">
                   <Checkbox
@@ -183,6 +244,7 @@ function DiscussCase({
 /** Use the normal composer, provider menu and effort controls. This never sends a message. */
 export function PatientChatActions({ home }: { readonly home: MedPatientHome }) {
   const environmentId = useMedEnvironmentId();
+  const today = useToday();
   const projects = useProjects();
   const projectOrder = useUiStateStore((store) => store.projectOrder);
   const projectRef = resolveDefaultProjectRef(
@@ -205,7 +267,7 @@ export function PatientChatActions({ home }: { readonly home: MedPatientHome }) 
     setDiscussing(false);
     void openDraft(projectRef, { prompt: text });
   };
-  const facts = caseFacts(home);
+  const facts = caseFacts(home, today);
   return (
     <>
       <Button
@@ -230,8 +292,17 @@ export function PatientChatActions({ home }: { readonly home: MedPatientHome }) 
           ) : null}
           {discussing ? (
             <DiscussCase
-              key={JSON.stringify([home.patient.id, home.patient.urn, home.patient.name, facts])}
+              key={JSON.stringify([
+                projectRef,
+                today,
+                home.patient.id,
+                home.patient.urn,
+                home.patient.name,
+                facts,
+              ])}
               home={home}
+              facts={facts}
+              today={today}
               onClose={() => setDiscussing(false)}
               onPrepare={prepare}
             />

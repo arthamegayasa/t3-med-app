@@ -4,7 +4,7 @@
  * says, and a saved update track is read as stable. Each difference wraps one of upstream's
  * services where `main.ts` builds it; `DesktopUpdates.ts` stays upstream's. See FORK.md, Updates.
  */
-import type { DesktopUpdateState } from "@t3tools/contracts";
+import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -13,6 +13,7 @@ import * as Ref from "effect/Ref";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
+import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as ElectronUpdater from "../electron/ElectronUpdater.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
@@ -85,13 +86,18 @@ export const medDesktopSettings = (
 
 export const medUpdatePolicy = (
   policy: DesktopUpdatePolicy.UpdatePolicy,
+  privateLinux = false,
 ): DesktopUpdatePolicy.UpdatePolicy => ({
   ...policy,
   // A required enterprise mirror cannot be replaced by GitHub or trusted to ship Med.
-  mode: policy.feedUrl === undefined ? policy.mode : "off",
+  mode: !privateLinux && policy.feedUrl === undefined ? policy.mode : "off",
   feedUrl: undefined,
   allowNightly: false,
-  message: policy.message === null ? null : medUpdateWording(policy.message),
+  message: privateLinux
+    ? "Quit T3 Med and use the private launcher to upgrade."
+    : policy.message === null
+      ? null
+      : medUpdateWording(policy.message),
 });
 
 const { logInfo } = DesktopObservability.makeComponentLogger("desktop-updater");
@@ -115,7 +121,7 @@ const startBackgroundDownloads = Effect.fn("desktop.med.startBackgroundDownloads
   const lastAttempt = yield* Ref.make<MedDownloadAttempt | null>(null);
   const downloadWhenOffered = Effect.gen(function* () {
     if ((yield* updates.getState).status !== "available") return;
-    // Upstream's restart looks for a newer release first and downloads it itself: it goes first.
+    // Recheck the offer after the updater has settled before starting a background download.
     yield* Effect.sleep(DOWNLOAD_SETTLE);
     const state = yield* updates.getState;
     const now = yield* Clock.currentTimeMillis;
@@ -168,7 +174,11 @@ export const layerMedUpdatePolicy = <E, R>(
   Layer.effect(
     DesktopUpdatePolicy.DesktopUpdatePolicy,
     Effect.gen(function* () {
-      return medUpdatePolicy(yield* DesktopUpdatePolicy.DesktopUpdatePolicy);
+      const environment = yield* DesktopEnvironment.DesktopEnvironment;
+      return medUpdatePolicy(
+        yield* DesktopUpdatePolicy.DesktopUpdatePolicy,
+        environment.privateLinux !== undefined,
+      );
     }),
   ).pipe(Layer.provide(upstream));
 

@@ -2,7 +2,7 @@
  * T3 Med: the routes of remote access (docs/t3-med/REMOTE.md). Every one asks for `access:write`,
  * which the remote link never grants, so access is managed from this computer only.
  */
-import { AuthAccessWriteScope } from "@t3tools/contracts";
+import { AuthAccessWriteScope } from "@t3tools/contracts/auth";
 import { MED_REMOTE_CLIENT_SCOPES, MedRemoteHttpApi } from "@t3tools/contracts/med";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -33,7 +33,7 @@ const layerHandlers = HttpApiBuilder.group(
       .handle(
         "read",
         Effect.fn("med.remote.read")(function* (args) {
-          yield* annotateEnvironmentRequest(args.endpoint.name);
+          yield* annotateEnvironmentRequest(args.endpoint.identifier);
           yield* requireEnvironmentScope(AuthAccessWriteScope);
           return yield* remoteAccess.read.pipe(Effect.catchTags(failSettingsFile));
         }),
@@ -41,7 +41,7 @@ const layerHandlers = HttpApiBuilder.group(
       .handle(
         "setAddress",
         Effect.fn("med.remote.setAddress")(function* (args) {
-          yield* annotateEnvironmentRequest(args.endpoint.name);
+          yield* annotateEnvironmentRequest(args.endpoint.identifier);
           yield* requireEnvironmentScope(AuthAccessWriteScope);
           return yield* remoteAccess.setAddress(args.payload.address).pipe(
             Effect.catchTags(failSettingsFile),
@@ -54,7 +54,7 @@ const layerHandlers = HttpApiBuilder.group(
       .handle(
         "createPairingLink",
         Effect.fn("med.remote.createPairingLink")(function* (args) {
-          yield* annotateEnvironmentRequest(args.endpoint.name);
+          yield* annotateEnvironmentRequest(args.endpoint.identifier);
           const session = yield* requireEnvironmentScope(AuthAccessWriteScope);
           // Upstream's rule for any link: a session hands on only what it holds itself.
           for (const scope of MED_REMOTE_CLIENT_SCOPES) {

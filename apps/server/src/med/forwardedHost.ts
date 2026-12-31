@@ -4,9 +4,12 @@
  * naming itself there would pass as the app's own. REMOTE.md's tunnel keeps `Host` and sends none.
  */
 import * as Effect from "effect/Effect";
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import * as ServerConfig from "../config.ts";
+import { isDirectDesktopRequest, privateDesktop } from "./privateDesktop.ts";
 
 const hosts = (value: string | undefined): ReadonlyArray<string> =>
   (value ?? "")
@@ -30,6 +33,12 @@ export const layer = HttpRouter.middleware(
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
       const request = yield* HttpServerRequest.HttpServerRequest;
+      if ((yield* privateDesktop) && !isDirectDesktopRequest(request.headers, config.port)) {
+        return HttpServerResponse.text("This desktop accepts only local requests.", {
+          status: 403,
+          headers: { "cache-control": "no-store" },
+        });
+      }
       // Vite's dev proxy rewrites `Host` for some routes and names the page's host in the header.
       return config.devUrl === undefined && namesForeignForwardedHost(request.headers)
         ? refusal

@@ -4,6 +4,7 @@
  * off gives upstream's chrome back. Typed `boolean` so those conditions stay live code.
  */
 export const T3MED: boolean = true;
+export const MED_ALPHA = T3MED && import.meta.env.VITE_T3MED_ALPHA === "1";
 
 /** Med uses its own mark, with the full name in ordinary text. */
 export const BRAND_WORD = T3MED ? "T3 Med" : "Code";

@@ -1,6 +1,10 @@
 # T3 Med from another computer
 
-How the doctor opens T3 Med, running on their own laptop, from the browser of a second computer where nothing can be installed. This file is written for the doctor's helper, an agent that follows it step by step. What the fork changed for it is in [FORK.md](FORK.md), under Remote access.
+> **Historical configuration only. Do not run these steps for the v0.1.18 private candidate.** The private Linux server refuses pairing and remote access. No network, DNS, Access, tunnel, account or device change is authorized by this document. A configured one-time PIN alone does not establish end-to-end protection.
+>
+> Current verification uses synthetic profiles and loopback TLS only. Read [the operator guide](PANDUAN.md) and [the private Linux notes](LINUX.md) first. External testing, activation and publication remain separate decisions.
+
+The following describes the earlier browser-hosting design. It is retained as historical context.
 
 ## How it works
 

@@ -11,7 +11,7 @@ import * as NetService from "@t3tools/shared/Net";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { Command } from "effect/cli";
+import * as Command from "effect/cli/Command";
 
 import { makeCli } from "../binCli.ts";
 import { ServerSelfUpdate } from "../cloud/selfUpdate.ts";
@@ -25,12 +25,9 @@ const temporaryHome = Effect.acquireRelease(
 it.live("t3 update refuses, and says how T3 Med is updated", () =>
   Effect.gen(function* () {
     const baseDir = yield* temporaryHome;
-    const error = yield* Command.runWith(makeCli(), { version: "0.0.0" })([
-      "update",
-      "--yes",
-      "--base-dir",
-      baseDir,
-    ]).pipe(
+    const error = yield* Command.runWith(yield* makeCli({ args: ["update"] }), {
+      version: "0.0.0",
+    })(["update", "--yes", "--base-dir", baseDir]).pipe(
       Effect.provide(
         Layer.mergeAll(
           NodeServices.layer,

@@ -3,7 +3,7 @@
  * the foot of the sidebar says "Restart to update to <version>" until the app restarts.
  * `SidebarChrome.tsx` renders it above the footer's row; upstream's small update button stays.
  */
-import type { DesktopUpdateState } from "@t3tools/contracts";
+import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
 import { useEffect, useState } from "react";
 
 import {
@@ -22,7 +22,7 @@ import { restartToUpdateLabel } from "./medUpdateWording";
 import { T3MED } from "./t3med";
 
 /** Asks, then restarts into the update. Never rejects: what goes wrong is said in a toast. */
-async function confirmAndRestart(state: DesktopUpdateState): Promise<void> {
+async function confirmAndRestart(state: DesktopUpdateState, version: string): Promise<void> {
   const bridge = window.desktopBridge;
   if (!bridge) return;
   try {
@@ -30,7 +30,7 @@ async function confirmAndRestart(state: DesktopUpdateState): Promise<void> {
       getDesktopUpdateInstallConfirmationMessage(state),
       { initialFocus: "confirm" },
     );
-    if (confirmed) await installLocalUpdate(bridge);
+    if (confirmed) await installLocalUpdate(bridge, version);
   } catch (error) {
     toastManager.add(
       stackedThreadToast({
@@ -64,7 +64,7 @@ function MedUpdateReadyButton() {
   const restart = () => {
     if (isPending) return;
     setIsPending(true);
-    void confirmAndRestart(state).then(() => setIsPending(false));
+    void confirmAndRestart(state, version).then(() => setIsPending(false));
   };
 
   return (

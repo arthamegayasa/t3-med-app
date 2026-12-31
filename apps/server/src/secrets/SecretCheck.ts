@@ -1,9 +1,11 @@
-import type { SecretReference, SecretSourceCheckResult } from "@t3tools/contracts";
+import type { SecretReference } from "@t3tools/contracts/secretReference";
+import type { SecretSourceCheckResult } from "@t3tools/contracts/settingsSecretValue";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import { privateDesktop } from "../med/privateDesktop.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 
 export class SecretCheck extends Context.Service<
@@ -18,10 +20,17 @@ export class SecretCheck extends Context.Service<
 >()("t3/secrets/SecretCheck") {}
 
 const make = Effect.gen(function* () {
+  const localOnly = yield* privateDesktop;
   const resolver = yield* SecretResolver.SecretResolver;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
 
   const check = Effect.fn("SecretCheck.check")(function* (reference: SecretReference) {
+    if (localOnly) {
+      return {
+        _tag: "Failed",
+        detail: "Secret checks are unavailable on the private desktop.",
+      } as const;
+    }
     const [value] = yield* resolver.read([reference], { fresh: true });
     if (value === undefined || value.trim() === "") {
       return {

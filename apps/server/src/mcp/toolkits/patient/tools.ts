@@ -1,6 +1,9 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { MED_NOTE_KINDS } from "@t3tools/contracts/med";
 import * as Schema from "effect/Schema";
-import { McpSchema, Tool, Toolkit } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 
 import * as PatientStore from "../../../med/PatientStore.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -26,13 +29,12 @@ const patient = {
   diagnoses: Schema.String,
   alsoWrittenAs: Schema.Array(Schema.String),
 };
-/** The patient this thread was linked to before the call linked it to another one. */
-const relinkedFrom = Schema.NullOr(
-  Schema.Struct({ patientId: Schema.String, name: Schema.String }),
-);
+// Legacy response field. No patient tool may rebind a conversation.
+const relinkedFrom = Schema.Null;
 
 const flag = Schema.Literals(["low", "normal", "high"]);
 const Lab = Schema.Struct({
+  reviewVersion: Schema.String,
   labId: Schema.String,
   testName: Schema.String,
   testId: Schema.NullOr(Schema.String),
@@ -44,6 +46,7 @@ const Lab = Schema.Struct({
   flag: Schema.NullOr(flag),
   collected: Schema.String,
   lab: Schema.String,
+  drawRef: Schema.optionalKey(Schema.String),
   status: Schema.Literals(["draft", "verified"]),
   isBaseline: Schema.Boolean,
   baseline: Schema.NullOr(
@@ -69,6 +72,7 @@ const Lab = Schema.Struct({
 const planType = Schema.Literals(["follow_up", "lab", "imaging", "procedure", "other"]);
 const plan = {
   planId: Schema.String,
+  reviewVersion: Schema.String,
   title: Schema.String,
   due: Schema.String,
   type: planType,
@@ -78,9 +82,10 @@ const plan = {
 };
 const Plan = Schema.Struct(plan);
 
-const noteKind = Schema.Literals(["chat", "lab_sheet", "imaging_report", "clinical_note", "other"]);
+const noteKind = Schema.Literals(MED_NOTE_KINDS);
 const note = {
   noteId: Schema.String,
+  noteVersion: Schema.String,
   patientId: Schema.NullOr(Schema.String),
   threadId: Schema.NullOr(Schema.String),
   title: Schema.String,
@@ -107,9 +112,9 @@ const writing = {
 };
 
 const PatientFindTool = Tool.make("patient_find", {
-  ...writing,
+  ...reading,
   description:
-    "Call this first when a message is about a patient, with the URN when the message gives one, or with no arguments to read only `linked`, the patient this thread is linked to. A `urn` that matches links this thread to that patient as `match`; a `name` only lists `candidates` for the doctor to choose from, and never links.",
+    "Call this first with the supplied URN and name, or without arguments to check the doctor-confirmed patient in `linked`. Even exact matches only suggest patients, never authorize filing.",
   parameters: Schema.Struct({
     urn: Schema.optional(Schema.String),
     name: Schema.optional(Schema.String),
@@ -122,6 +127,7 @@ const PatientFindTool = Tool.make("patient_find", {
   }),
 })
   .annotate(Tool.Strict, true)
+  .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
@@ -134,8 +140,7 @@ const patientFields = {
 
 const PatientCreateTool = Tool.make("patient_create", {
   ...writing,
-  description:
-    "Call this when a message gives a URN that `patient_find` did not match. It creates the patient, marked new, and links this thread to them.",
+  description: "Do not call this legacy tool. Ask the doctor to create the patient in T3 Med.",
   parameters: Schema.Struct({ name: Schema.String, urn: Schema.String, ...patientFields }),
   success: Schema.Struct({ ...patient, relinkedFrom }),
 })
@@ -146,8 +151,7 @@ const PatientCreateTool = Tool.make("patient_create", {
 
 const PatientUpdateTool = Tool.make("patient_update", {
   ...writing,
-  description:
-    "Call this when the doctor corrects a patient's details, or when a message writes the patient's name another way (`addSpelling`).",
+  description: "Do not call this legacy tool. Ask the doctor to edit patient details in T3 Med.",
   parameters: Schema.Struct({
     patientId: Schema.String,
     name: Schema.optional(Schema.String),
@@ -164,10 +168,10 @@ const PatientUpdateTool = Tool.make("patient_update", {
 const PatientFileTool = Tool.make("patient_file", {
   ...writing,
   description:
-    "Call this once for each message that carries patient data, without asking first, to file its labs, plans and source files as drafts on this thread's note. A retry files nothing twice.",
+    "Call this to file drafts only for the confirmed patient when the source agrees, or to the Inbox if unconfirmed or uncertain. A retry files nothing twice.",
   parameters: Schema.Struct({
     patientId: Schema.String.annotate({
-      description: "The patient this thread is linked to, or `inbox` when no URN matched.",
+      description: "The doctor-confirmed patient in `linked`, or `inbox` for unassigned material.",
     }),
     title: Schema.optional(
       Schema.String.annotate({ description: "Needed for the thread's first filing." }),
@@ -182,8 +186,11 @@ const PatientFileTool = Tool.make("patient_file", {
       }),
     ),
     clearNeedsYou: Schema.optional(
-      Schema.Boolean.annotate({ description: "True once the doctor has answered." }),
+      Schema.Boolean.annotate({
+        description: "True only after the doctor answered. Supply noteVersion from patient_review.",
+      }),
     ),
+    noteVersion: Schema.optional(Schema.String),
     kind: Schema.optional(noteKind),
     date: Schema.optional(IsoDate),
     labs: Schema.optional(
@@ -197,10 +204,11 @@ const PatientFileTool = Tool.make("patient_file", {
           flag: Schema.optional(flag),
           collected: IsoDate,
           lab: Schema.optional(Schema.String),
+          drawRef: Schema.optional(Schema.String),
         }),
       ).annotate({
         description:
-          "Results as the sheet writes them. The reply gives each one's change from baseline; never calculate it.",
+          "Results as written. Use drawRef only for distinct specimen labels on the source. Drafts have no comparisons. Use only verified comparisons from patient_record. Never calculate missing ones.",
       }),
     ),
     plans: Schema.optional(
@@ -224,7 +232,7 @@ const PatientFileTool = Tool.make("patient_file", {
 const PatientRecordTool = Tool.make("patient_record", {
   ...reading,
   description:
-    "Call this when the doctor asks what is filed for a patient: details, labs oldest first, plans and notes. Pass `test`, a test name or Test ID, for one test's labs only.",
+    "Call this for the confirmed patient’s record in this thread. Pass `test`, a test name or Test ID, for one test’s labs only.",
   parameters: Schema.Struct({ patientId: Schema.String, test: Schema.optional(Schema.String) }),
   success: Schema.Struct({
     patient: Schema.Struct(patient),
@@ -248,7 +256,7 @@ const PatientRecordTool = Tool.make("patient_record", {
 const PatientReviewTool = Tool.make("patient_review", {
   ...reading,
   description:
-    "Call this when the doctor asks what is waiting for them: Inbox notes, notes with a question in `needsYou`, and each patient's unverified drafts.",
+    "Call this to review this thread’s Inbox note and its confirmed patient’s drafts or questions.",
   success: Schema.Struct({
     inbox: Schema.Array(WaitingNote),
     patients: Schema.Array(
@@ -270,7 +278,7 @@ const PatientReviewTool = Tool.make("patient_review", {
 const PatientUpcomingTool = Tool.make("patient_upcoming", {
   ...reading,
   description:
-    "Call this when the doctor asks what is planned or due: plans not yet done, soonest first, with each patient's name. Pass `from` and `to` for a period.",
+    "Call this for open plans for the confirmed patient and this thread’s own Inbox, soonest first. Pass `from` and `to` for a period.",
   parameters: Schema.Struct({
     from: Schema.optional(IsoDate),
     to: Schema.optional(IsoDate),
@@ -308,8 +316,7 @@ const PatientVerifyTool = Tool.make("patient_verify", {
 
 const PatientMoveNoteTool = Tool.make("patient_move_note", {
   ...writing,
-  description:
-    "Call this when the doctor says which patient this thread's Inbox note belongs to. It moves the note with its labs and plans to that patient, sets the labs' baselines, and links this thread to them.",
+  description: "Do not call this legacy tool. Ask the doctor to assign the note in the Inbox.",
   parameters: Schema.Struct({ patientId: Schema.String }),
   success: Schema.Struct({
     noteId: Schema.String,
@@ -325,9 +332,10 @@ const PatientMoveNoteTool = Tool.make("patient_move_note", {
 const PatientCorrectLabTool = Tool.make("patient_correct_lab", {
   ...writing,
   description:
-    "Call this when the doctor says a filed result is wrong, with its `labId` from `patient_record` and only the fields that change. The result is a draft again and its change from baseline is worked out anew.",
+    "Call this when the doctor says a filed result is wrong, with its `labId` and `reviewVersion` from the reviewed `patient_record` and only the fields that change. The result is a draft again and cannot be compared until the doctor verifies it.",
   parameters: Schema.Struct({
     labId: Schema.String,
+    reviewVersion: Schema.String,
     testAsWritten: Schema.optional(Schema.String),
     value: Schema.optional(
       Schema.Finite.annotate({ description: "Sent together with `valueText`, as when filing." }),
@@ -350,13 +358,14 @@ const PatientCorrectLabTool = Tool.make("patient_correct_lab", {
 const PatientRemoveTool = Tool.make("patient_remove", {
   ...writing,
   description:
-    "Call this when the doctor says a lab result or a plan was filed by mistake, to take it out of every list, baseline and chart. `restore: true` puts it back; filing it again does not.",
+    "Call this at the doctor's request to remove a mistaken lab or plan with its reviewed `id` and `reviewVersion`. To restore, pass `restore: true` and the version returned by removal.",
   parameters: Schema.Struct({
     row: Schema.Literals(["lab", "plan"]),
     id: Schema.String.annotate({ description: "Its `labId` or `planId`." }),
+    reviewVersion: Schema.String,
     restore: Schema.optional(Schema.Boolean),
   }),
-  success: Schema.Struct({ removed: Schema.Boolean }),
+  success: Schema.Struct({ removed: Schema.Boolean, reviewVersion: Schema.String }),
 })
   .annotate(Tool.Strict, true)
   .annotate(Tool.Destructive, false)
@@ -366,9 +375,10 @@ const PatientRemoveTool = Tool.make("patient_remove", {
 const PatientUpdatePlanTool = Tool.make("patient_update_plan", {
   ...writing,
   description:
-    "Call this when the doctor says a plan is done or cancelled, should be open again, or has another title or due date. Its `planId` is in `patient_record` and `patient_upcoming`.",
+    "Call this to complete, cancel, reopen, rename or reschedule a plan at the doctor's request. Use its `planId` and `reviewVersion` from the reviewed record, upcoming plans or last change.",
   parameters: Schema.Struct({
     planId: Schema.String,
+    reviewVersion: Schema.String,
     status: Schema.optional(Schema.Literals(["done", "cancelled", "open"])),
     title: Schema.optional(Schema.String),
     due: Schema.optional(IsoDate),
@@ -386,7 +396,7 @@ const PatientUpdatePlanTool = Tool.make("patient_update_plan", {
 const PatientReturnNoteTool = Tool.make("patient_return_note", {
   ...writing,
   description:
-    "Call this when the doctor says what this thread filed is not this patient's. It moves this thread's note for its linked patient back to the Inbox, with its labs and plans as drafts.",
+    "Do not call this legacy tool. Ask the doctor to return the note to the Inbox in T3 Med.",
   success: Schema.Struct({ noteId: Schema.String, labs: Schema.Array(Lab) }),
 })
   .annotate(Tool.Strict, true)
