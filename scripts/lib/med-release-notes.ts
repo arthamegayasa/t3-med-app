@@ -5,6 +5,7 @@
  */
 import {
   MED_RELEASES_URL,
+  MED_UPSTREAM_COMMIT,
   compareMedVersions,
   latestMedVersion,
   medReleaseTag,
@@ -16,6 +17,7 @@ export interface ReleaseCommit {
   readonly subject: string;
   /** A commit with two parents. Only one that brings upstream in is named in the notes. */
   readonly merge: boolean;
+  readonly mergesPinnedUpstream?: boolean;
 }
 
 export interface ReleaseNoteGroups {
@@ -58,11 +60,21 @@ export function medHistory(
   const parse = (line: string) => {
     const [parents = "", ...title] = line.split("\t");
     const [first, second] = parents.split(" ");
-    return { first, second, commit: { subject: title.join(" "), merge: second !== undefined } };
+    return {
+      first,
+      second,
+      commit: {
+        subject: title.join(" "),
+        merge: second !== undefined,
+        mergesPinnedUpstream: second === MED_UPSTREAM_COMMIT,
+      },
+    };
   };
   return list(range).flatMap((line) => {
     const { first, second, commit } = parse(line);
-    if (!first || !second || UPSTREAM_MERGE.test(commit.subject)) return [commit];
+    if (!first || !second || commit.mergesPinnedUpstream || UPSTREAM_MERGE.test(commit.subject)) {
+      return [commit];
+    }
     return list(`${first}..${second}`).map((merged) => parse(merged).commit);
   });
 }
@@ -87,8 +99,13 @@ export function groupReleaseCommits(
     merged: new Set<string>(),
     housekeeping: new Set<string>(),
   };
-  for (const { subject, merge } of commits) {
-    if (merge) {
+  for (const { subject, merge, mergesPinnedUpstream } of commits) {
+    const conventional = CONVENTIONAL.exec(subject);
+    if (mergesPinnedUpstream) {
+      groups.merged.add(`Merged T3 Code ${upstreamVersion}`);
+      // A direct integration can also describe a Med feature in its own subject.
+      if (!conventional) continue;
+    } else if (merge) {
       if (UPSTREAM_MERGE.test(subject)) {
         groups.merged.add(
           `Merged T3 Code ${UPSTREAM_VERSION.exec(subject)?.[1] ?? upstreamVersion}`,
@@ -96,7 +113,6 @@ export function groupReleaseCommits(
       }
       continue;
     }
-    const conventional = CONVENTIONAL.exec(subject);
     const type = conventional?.[1];
     const text = sentence(conventional?.[2] ?? subject);
     if (text === "") continue;

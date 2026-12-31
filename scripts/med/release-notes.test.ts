@@ -1,5 +1,6 @@
 // T3 Med: what a release's notes say. What of them the app shows as "What's changed" is
 // tested where the app's parser is: apps/desktop/src/med/releaseNotes.test.ts.
+import { MED_UPSTREAM_COMMIT, MED_UPSTREAM_VERSION } from "@t3tools/shared/medRelease";
 import { assert, describe, it } from "vite-plus/test";
 
 import {
@@ -56,6 +57,20 @@ describe("groupReleaseCommits", () => {
       "Record round two in FORK.md and BRANDING.md",
     ]);
   });
+});
+
+it("keeps a Med feature merged directly with the pinned upstream without listing upstream commits", () => {
+  const history = medHistory("previous..HEAD", (range) => {
+    assert.equal(range, "previous..HEAD");
+    return [
+      `base ${MED_UPSTREAM_COMMIT}\tfeat(med): integrate the patient workspace with T3 Code v${MED_UPSTREAM_VERSION}`,
+    ];
+  });
+  const result = groupReleaseCommits(history, MED_UPSTREAM_VERSION);
+  assert.deepEqual(result.added, [
+    `Integrate the patient workspace with T3 Code v${MED_UPSTREAM_VERSION}`,
+  ]);
+  assert.deepEqual(result.merged, [`Merged T3 Code ${MED_UPSTREAM_VERSION}`]);
 });
 
 it("reads clinical changes and the upstream merge inside one Med pull request", () => {
