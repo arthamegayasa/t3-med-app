@@ -1,8 +1,18 @@
 # T3 Med · Panduan uji privat v0.1.18
 
-**Gunakan data sintetis saja.** Paket uji Linux memakai profil terpisah dari pemasangan sehari-hari. Paket ini belum dirilis dan aksesnya terbatas pada komputer uji. Jangan gunakan untuk pelayanan pasien.
+**Gunakan data sintetis saja.** Paket uji Linux memakai profil terpisah dari pemasangan sehari-hari. Aplikasi hanya dapat diakses secara lokal. Jangan gunakan untuk pelayanan pasien.
 
-## Mulai dan akhiri sesi
+## Instalasi Linux dengan pembaruan otomatis
+
+Untuk [installer Linux x64](LINUX.md#managed-per-user-installation), buka **T3 Med** dari menu aplikasi. Saat Anda keluar sepenuhnya, peluncur memeriksa rilis Linux bertanda tangan di GitHub. Jika ada versi baru, peluncur memverifikasi cadangan terenkripsi sebelum memilih versi itu untuk sesi berikutnya. Bila Secret Service terkunci, pembaruan ditunda. Gunakan sandi tersendiri untuk cadangan manual yang bisa dipulihkan di komputer lain.
+
+Perintah berikut menampilkan versi terpasang dan memeriksa rilis tanpa memasangnya.
+
+```bash
+~/.local/share/t3-med-linux/t3-med --check
+```
+
+## Mulai dan akhiri sesi uji terisolasi
 
 Gunakan peluncur `t3-med` dari paket uji yang sudah diverifikasi. Contoh di bawah memakai terminal Linux dalam lingkungan uji. Variabel `release` dan `profile` harus menunjuk ke jalur absolut paket dan profil sintetis yang disetujui. Jangan gunakan jalur profil kerja sehari-hari.
 

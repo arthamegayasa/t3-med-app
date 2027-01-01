@@ -1,6 +1,36 @@
 # Private Linux application directory
 
-Synthetic validation only. No installation, autostart registration, public access, real profile migration or clinical readiness is implied. Keep the Alpha checkout and all active installations separate.
+## Managed per-user installation
+
+The signed Linux x64 channel uses separate `linux-v<year>.<month>.<release>` releases in [t3-med-app](https://github.com/arthamegayasa/t3-med-app/releases). The Windows Latest pointer stays on a Windows release. Linux distribution 2027.1.1 uses the 0.1.18 application build. The desktop distribution number and the upstream source version serve different purposes.
+
+Use synthetic data only. This private-mode desktop runs on loopback, including after an update. The outer launcher contacts GitHub to fetch release metadata and packages. It does not send the profile or open a service. No autostart, system packages or administrator privileges are required. Use an x86-64 Linux desktop account with Python 3.12 or newer, cryptography with Argon2id, working Electron sandbox support and the runtime libraries described below.
+
+Download the installer from the Linux release. Verify its SHA-256 against the trusted release record before executing it. The initial installer contains the pinned verification key. A signature checked by a replaced installer cannot establish trust in that installer.
+
+```bash
+python3 -IB T3-Med-2027.1.1-linux-x64.py --install
+med="$HOME/.local/share/t3-med-linux/t3-med"
+"$med" --verify
+"$med" --check
+```
+
+The installer creates a fresh profile in `~/.local/share/t3-med-linux/profile` and adds T3 Med to the application menu. Existing installations and desktop entries are never replaced. Use the menu or the managed launcher. The packaged Electron updater remains disabled. After a successful full exit, the launcher checks for a newer signed stable Linux release. A background session must quit completely. A failed check or download leaves the current selection unchanged. Run `"$med" --check` to see whether the last attempt was deferred. The warning clears after a successful check and any required update.
+
+For an upgrade, keep Secret Service unlocked and `secret-tool` available. The first upgrade creates a random backup password in the desktop keyring. Keep a separate manual encrypted backup with a known passphrase for machine loss. Automatic upgrade backups depend on this account's keyring. A verified upgrade archive is required before changing the selected version. Old packages and upgrade archives are kept. The replacement opens on the next launch. There is no in-place downgrade of a migrated database.
+
+If the replacement cannot start, exit fully and restore the pre-upgrade snapshot to a fresh location outside the installation. The original profile stays intact. The managed launcher keeps a separate copy of the offline recovery tool. If the profile marker is damaged, use `"$med" --recovery` with a manual archive and its passphrase. The pre-upgrade restore command needs the profile marker and access to Secret Service. It prints the prior launcher path. Use it with `--profile "$restored" --set-lock` before opening the restored copy with `--profile "$restored"`. This recovery copy remains separate from the managed installation.
+
+```bash
+restored="$HOME/.local/share/t3-med-recovered"
+"$med" --restore-previous "$restored"
+```
+
+### Maintainer release procedure
+
+Build and verify the private application directory described below with production inputs only. Run `test_install.py` and `test_managed.py` alongside the existing offline checks. On Linux, run `python3 -IB scripts/med/linux/bundle.py "$release" T3-Med-<version>-linux-x64.tar.gz` with the version substituted. Compare all members with the trusted inventory, review for local data, and record the byte count and SHA-256 independently.
+
+On the signing Windows account, use `scripts/med/linux/sign.ps1` with `-Version`, `-Size`, `-Sha256`, `-Installer` (the exact LF bytes of `install.py`) and `-OutputFile` (a new absolute path ending in `linux-x64.json`). The non-exportable user key remains in Windows CNG. Never generate a replacement during an ordinary release. Loss of this key requires a separately trusted installer. Verify the signature with the Linux verifier, test the package in isolation, then attach the archive, `linux-x64.json` and `T3-Med-<version>-linux-x64.py` to the approved Linux release with `--latest=false`. Compare all three GitHub digests before publication. Check both the Linux channel and Windows Latest after publishing.
 
 ## Desktop integration
 
