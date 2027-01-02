@@ -355,7 +355,16 @@ Use the pinned Node version and Playwright Chromium. On Windows, run two browser
 
 ## Updates
 
-The desktop app updates itself from T3 Med's own GitHub Releases: it looks for a new version in the background, downloads it, and asks one thing, when to restart. Nothing may install an upstream build over T3 Med, so the fork's releases are the only source and every other path stays closed. T3 Med still takes upstream's work by merging a release tag and rebuilding ([BRANDING.md](BRANDING.md)).
+Installed desktop apps update from T3 Med's own GitHub Releases. Windows checks in the background. The [managed Linux launcher](LINUX.md) checks on full exit and requires a signed package and a verified encrypted backup before switching versions. T3 Med takes upstream's work by merging a release tag and rebuilding ([BRANDING.md](BRANDING.md)).
+
+### Release checklist for all supported platforms
+
+Use one version and the same reviewed source revision for every supported installer. The release workflow builds Windows and publishes both packages. Linux preparation and signing take place before the workflow starts.
+
+1. Check the current Windows and Linux releases and reserved tags before choosing a higher version. Use that explicit version for both builds. Test both with synthetic profiles before publication.
+2. Follow [Linux packaging and signing](LINUX.md) with the signing key on NAM. Prepare a **draft** `linux-v<version>` with `--target <full med commit SHA> --draft --latest=false` and the three verified assets. Start the Windows workflow for that commit and version. It checks the Linux target, signature, installer and all asset digests before publication. It publishes Linux with `make_latest=false`, then Windows as Latest. If Windows publication fails, retry the failed publish job for that commit. It can reuse the matching immutable Linux release.
+3. Verify that Windows Latest serves the matching installer, blockmap and `latest.yml`. Run the installed Linux launcher's `--check` and verify its **offered** signed version matches Windows. Confirm each previous supported installer can discover the new version. Report any missing platform as pending.
+4. When adding another supported distribution, include its package, update channel and upgrade test in this checklist.
 
 ### The feed
 
@@ -397,6 +406,8 @@ A T3 Med version is `<year>.<month>.<release>`: `2026.11.2` is the second releas
 
 ### Releasing
 
+Use the [cross-platform checklist](#release-checklist-for-all-supported-platforms) for the full release. The steps below cover Windows.
+
 `.github/workflows/med-release.yml` is the fork's one workflow. It runs for a pushed `med-v*` tag and for a manual run, on a GitHub-hosted Windows runner, with no secret but the built-in token: the build job has `contents: read`, the publish job `contents: write`. It runs `build-t3-med-installer.cmd --build-version <version> --keep-stage`, the script the owner runs by hand, checks the package as described above, writes the release notes, and publishes a GitHub Release with three files: `T3-Med-<version>-x64.exe`, its `.blockmap`, and `latest.yml`. Nothing goes to npm, a store, a relay or anywhere else.
 
 **Only what is on `med` is released.** The workflow refuses a tag whose commit is not `origin/med`'s head or one of its ancestors, and a manual run started on any ref but `med` (`scripts/med/release-commit.ts`). So the sequence is: merge to `med`, push `med`, then tag.
@@ -406,9 +417,9 @@ A T3 Med version is `<year>.<month>.<release>`: `2026.11.2` is the second releas
 git checkout med && git merge --ff-only <branch> && git push origin med
 
 # 2. The next version: one above the newest of these.
-git ls-remote --tags origin 'med-v*'
+git ls-remote --tags origin 'med-v*' 'linux-v*'
 
-# 3. Tag med's head and push the tag. The push starts the workflow.
+# 3. Prepare the signed Linux draft first. Pushing the matching Windows tag starts the workflow.
 git tag med-v2026.11.3 med && git push origin med-v2026.11.3
 
 # 4. Watch it, then read what was published.
@@ -416,12 +427,12 @@ gh run watch -R arthamegayasa/t3-med-app "$(gh run list -R arthamegayasa/t3-med-
 gh release view med-v2026.11.3 -R arthamegayasa/t3-med-app --json tagName,url,isDraft,assets --jq '{tagName, url, isDraft, assets: [.assets[].name]}'
 ```
 
-Prefer a manual run from the verified `med` head. `gh workflow run med-release.yml -R arthamegayasa/t3-med-app --ref med` chooses the next version and creates the tag only when publishing. Supply `-f version=2026.12.1` for an explicit unused version. Confirm the run's commit before relying on its result.
+Prefer a manual run from the verified `med` head. Check `gh api repos/arthamegayasa/t3-med-app/immutable-releases --jq .enabled` on NAM before preparing the draft. It must return `true`. After verifying the Linux draft, run `gh workflow run med-release.yml -R arthamegayasa/t3-med-app --ref med -f version=<version>` with the same explicit version. Confirm the run's commit before relying on its result.
 
 - **Watch for:** the run ending green (about 8 minutes before the history fetch and the notes were added, which take seconds), and the last command listing the three files under the new tag with `isDraft` false. A release is published only after its files are uploaded, so an installed app never finds one without `latest.yml`.
 - **A `med-v*` tag cannot be deleted or moved** once pushed: the repository has a tag ruleset. A tag is spent when it is pushed, whether or not its build succeeds.
-- **If the build job fails,** nothing was published and no installed app sees anything. What is left: the tag, if one was pushed, and nothing else. When trying again can cure it (a download that timed out), run the same run again: `gh run rerun <run id> --failed -R arthamegayasa/t3-med-app`. When it needs a change to the code, the tag's commit cannot change: merge the fix to `med` and tag the next number. A manual run that failed left no tag, and running it again takes the same number.
-- **If the publish job fails,** the installer exists as the run's artifact for 7 days, and a draft release may be left. A draft is invisible to installed apps. Delete it, then run the failed job again, which publishes the same files: `gh release delete med-v2026.11.3 -R arthamegayasa/t3-med-app --yes`, then `gh run rerun <run id> --failed -R arthamegayasa/t3-med-app`.
+- **If the build job fails**, the Linux draft stays private. For a transient failure, rerun the failed job. If the source needs a change, prepare a new matching pair for the new commit and a higher version.
+- **If publication stops**, inspect both tags and release assets. The Windows build artifact is retained for seven days. A retry verifies matching published releases and refuses newer desktop tags. Use `gh run rerun <run id> --failed -R arthamegayasa/t3-med-app` after a transient failure. If a Windows draft is incomplete, preserve it and review the missing assets before recovery. Never replace a published asset.
 - **What the doctor reads about a release.** The workflow runs `scripts/med/release-notes.ts` and `scripts/lib/med-release-notes.ts` on the first-parent history of `med` since the previous release. The app shows up to twelve changes under New, Fixed and Changed. The release page also includes tests, documentation and tooling under `Full changelog`, followed by installation instructions, the checksum and the personal-project disclaimer.
 - **Upstream history.** When the second parent matches `MED_UPSTREAM_COMMIT`, the notes summarize the integration in one line using `MED_UPSTREAM_VERSION`. A conventional subject such as `feat(med): review the original report` also contributes its own Med change. For other integrations, keep the subject `Merge upstream v<version> into med` so the generator can recognize the version. It looks inside a merged Med pull request once to find its changes.
 - **Public wording.** Write commit subjects as sentences about what changed. Keep patient names and data out of commit subjects and releases. To correct published notes, use `gh release edit med-v2026.11.3 -R arthamegayasa/t3-med-app --notes-file notes.md`.
@@ -466,7 +477,7 @@ What remains, on purpose or not yet looked at:
 - `NpmRelease` still asks the npm registry which version of upstream's `t3` package is newest. It only reports a version; nothing in T3 Med installs from npm.
 - `scripts/install.sh`, `scripts/npm-launcher/` and upstream's release workflows are upstream's distribution and still name upstream. T3 Med is never installed through them.
 - `MED_UPDATE_REFUSAL` set to an empty string gives upstream's update back in the CLI and the server. `MED_HIDES_UPDATE_MENU` set to `true` hides the menu's check, which matters on macOS and Linux only.
-- Releases are Windows x64 only. The mobile app was not looked at: it can reach a T3 Med server and would be refused by it.
+- Managed desktop releases support Windows x64 and Linux x64. There is no managed T3 Med mobile distribution.
 - **Seen, and not seen.** Seen on 18 November 2026 with a build of this branch made locally as `2026.11.1`, run unpacked on a temporary data folder, profile and cache: the background check found `2026.11.2` and downloaded it with no click, 211 MB in about ten seconds on that connection; the notice and the `Restart to update to 2026.11.2` button appeared; the downloaded file had the SHA-256 of that release's notes; after the app was stopped by force and started again the same file, unchanged on disk, was offered within three seconds of the check, with no new download, and with no second notice when the first run had lasted a minute and a half past its notice (stopped within 15 seconds, it repeated the notice once); and Settings > About > Check for Updates, clicked four seconds after start and so before the app's own first check, found the release. An unpacked release build counts as packaged, so its updater runs with no development switch. Not seen, because no T3 Med is installed on the machine it was built on and the test stops before the installer: the restart into the new version, the install when the app is closed, SmartScreen's silence about an update, and the menu's update check on a platform that shows a menu bar (its dialogs are tested in `apps/desktop/src/med/menu.test.ts`).
 
 ## Not done yet

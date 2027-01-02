@@ -3008,8 +3008,8 @@ code {
   outline: none;
 }
 
-/* Alpha theme is scoped to clinical surfaces. Keep chat and regular Med builds unchanged. */
-[data-slot="sidebar-inner"]:has([data-med-alpha]) {
+/* Keep Med's default colors only when no palette is selected or being previewed. */
+html:not([data-theme-id]) [data-slot="sidebar-inner"]:has([data-med-alpha]) {
   --sidebar: #191d22;
   --info-foreground: #a2e6ff;
   --info: #72cef0;
@@ -3028,7 +3028,7 @@ code {
   --primary: #7ee2cc;
   color: var(--contrast-sidebar-foreground);
 }
-[data-med-sheet] {
+html:not([data-theme-id]) [data-med-sheet] {
   --primary: #087568;
   --primary-foreground: white;
   @variant dark {

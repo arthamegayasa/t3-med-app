@@ -23,6 +23,11 @@ import type { Project } from "../types";
 const PRIMARY = EnvironmentId.make("primary");
 const OTHER = EnvironmentId.make("other-machine");
 
+// The records span New Year. Only dates outside the current year include a year in the UI.
+vi.mock(import("../hooks/useNowMinute"), () => ({
+  useNowMinute: () => "2026-12-21T12:00",
+}));
+
 // What the mocked modules read. `setup` resets it at the top of every test.
 const state = vi.hoisted(() => ({
   primaryEnvironmentId: null as string | null,
@@ -2688,7 +2693,9 @@ it("combines Inbox filters before paging and keeps the filtered note unassigned 
   await expect.element(list.getByText("Synthetic note")).toBeVisible();
   const draftFilter = screen.getByRole("combobox", { name: "Inbox draft status" });
   (draftFilter.element() as HTMLElement).focus();
-  await userEvent.keyboard("{Enter}{Home}{Enter}");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByRole("option", { name: "Any status" })).toBeVisible();
+  await userEvent.keyboard("{Home}{Enter}");
   await expect.element(list.getByRole("listitem")).toHaveLength(5);
   await screen.getByRole("searchbox", { name: "Search Inbox" }).fill("");
   await expect.element(screen.getByText("Inbox · 55 unassigned")).toBeVisible();

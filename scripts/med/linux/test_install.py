@@ -45,6 +45,41 @@ class ChannelTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 install.authenticate(json.dumps(manifest).encode(), "2027.1.1", current)
 
+    def test_windows_requires_the_signed_linux_package_for_the_same_build(self):
+        from verify_release import verify
+
+        version, commit = "2027.1.2", "c" * 40
+        installer = Path(install.__file__).read_bytes()
+        payload = b"synthetic archive"
+        record = self.sign(payload, version, hashlib.sha256(installer).hexdigest())
+        manifest = json.dumps(record).encode()
+
+        def asset(name, data):
+            return dict(name=name, size=len(data), state="uploaded",
+                        digest="sha256:" + hashlib.sha256(data).hexdigest())
+
+        archive = asset(f"T3-Med-{version}-linux-x64.tar.gz", payload)
+        bootstrap = asset(f"T3-Med-{version}-linux-x64.py", installer)
+        assets = [asset(install.MANIFEST, manifest), bootstrap, archive]
+        release = dict(tag_name="linux-v" + version, draft=True, prerelease=False,
+                       target_commitish=commit, assets=assets)
+        verify(release, manifest, version, commit, ["med-v2027.1.1", "linux-v2027.1.2"])
+        for newer in ("med-v2027.1.10", "linux-v2027.2.1"):
+            with self.assertRaises(ValueError):
+                verify(release, manifest, version, commit, [newer])
+        for change in (dict(tag_name="linux-v2027.1.1"), dict(target_commitish="d" * 40),
+                       dict(prerelease=True), dict(assets=assets[:-1]), dict(assets=assets + [archive]),
+                       dict(assets=[*assets[:2], dict(archive, state="starter")]),
+                       dict(assets=[*assets[:2], dict(archive, size=1)]),
+                       dict(assets=[*assets[:2], asset(archive["name"], b"wrong")])):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                verify({**release, **change}, manifest, version, commit)
+        for bad in (dict(record, signature="0" * 128), self.sign(payload, version, "b" * 64)):
+            data = json.dumps(bad).encode()
+            with self.assertRaises(ValueError):
+                verify({**release, "assets": [asset(install.MANIFEST, data), bootstrap, archive]},
+                       data, version, commit)
+
     def test_stable_linux_channel_ignores_windows_drafts_and_prereleases(self):
         releases = [dict(tag_name=tag, draft=False, prerelease=False)
                     for tag in ("linux-v2027.1.9", "med-v2099.1.1", "linux-v2027.1.10", "linux-v../../bad")]

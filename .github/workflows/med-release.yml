@@ -1,9 +1,7 @@
 name: T3 Med release
 
-# T3 Med's own release, and the only workflow this fork runs: the Windows x64 installer and the
-# update metadata an installed T3 Med reads, published as a GitHub Release of this repository.
-# Nothing else is published anywhere. How to release, and what the version means, is in
-# docs/t3-med/FORK.md, "Updates".
+# Each stable version needs a matching Linux draft signed on NAM. Windows stays Latest.
+# See docs/t3-med/FORK.md, "Updates".
 
 on:
   push:
@@ -192,7 +190,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
-      # Creates the release and, for a manual run, its tag. Nothing else is written.
+      # Publishes the two releases and their tags.
       contents: write
     env:
       MED_VERSION: ${{ needs.build.outputs.version }}
@@ -209,19 +207,72 @@ jobs:
       - name: Check the installer against the build's checksum
         run: echo "$MED_SHA256  release/$MED_INSTALLER" | sha256sum --check
 
-      # gh uploads the files to a draft and publishes it when they are all there, so an installed
-      # app never finds a release without its latest.yml. The notes were written by the build.
-      - name: Publish the GitHub Release
+      # Fetch the verifier from the reviewed commit, never from an uploaded installer.
+      # Only the publish job can see drafts. GitHub reports the hash of each completed upload.
+      - name: Verify the signed Linux release and publish it without moving Latest
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$MED_TAG" -R "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" \
-            --title "T3 Med $MED_VERSION" \
-            --notes-file release/release-notes.md \
-            --latest \
-            "release/$MED_INSTALLER" \
-            "release/$MED_INSTALLER.blockmap" \
-            release/latest.yml
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY"
+          tag="linux-v$MED_VERSION"
+          for file in install.py verify_release.py; do
+            gh api -H 'Accept: application/vnd.github.raw+json' \
+              "$api/contents/scripts/med/linux/$file?ref=$GITHUB_SHA" > "$file"
+          done
+          gh api "$api/releases?per_page=100" --paginate --slurp > releases.json
+          jq -e --arg tag "$tag" '[.[][] | select(.tag_name == $tag)] |
+            if length == 1 then .[0] else error("Expected one signed Linux release") end' releases.json > linux.json
+          gh api "$api/tags?per_page=100" --paginate --jq '.[].name' > tags.txt
+          if grep -Fxq "$MED_TAG" tags.txt; then
+            test "$(gh api "$api/commits/$MED_TAG" --jq .sha)" = "$GITHUB_SHA"
+          fi
+          jq -e --arg tag "$MED_TAG" --arg sha "$GITHUB_SHA" \
+            'all(.[][] | select(.tag_name == $tag); .target_commitish == $sha and .prerelease == false)' \
+            releases.json > /dev/null
+          id=$(jq -er '.id | numbers' linux.json)
+          asset=$(jq -er '.assets[] | select(.name == "linux-x64.json" and .size <= 4096) | .id | numbers' linux.json)
+          gh api -H 'Accept: application/octet-stream' "$api/releases/assets/$asset" > linux-x64.json
+          verify_linux() {
+            env -u GH_TOKEN /usr/bin/python3 -IB verify_release.py "$MED_VERSION" "$GITHUB_SHA" linux.json linux-x64.json tags.txt
+          }
+          verify_linux
+          if jq -e '.draft' linux.json > /dev/null; then
+            gh api "$api/git/matching-refs/tags/$tag" |
+              jq -e --arg ref "refs/tags/$tag" 'all(.[]; .ref != $ref)' > /dev/null
+            gh api --method PATCH "$api/releases/$id" -F draft=false -f make_latest=false > linux.json
+            verify_linux
+          fi
+          # A retry can reuse the already published, matching Linux package.
+          jq -e '.draft == false and .immutable == true' linux.json > /dev/null
+          test "$(gh api "$api/commits/$tag" --jq .sha)" = "$GITHUB_SHA"
+
+      # gh uploads the files to a draft and publishes it when they are all there, so an installed
+      # app never finds a release without its latest.yml. The notes were written by the build.
+      - name: Publish Windows as Latest and confirm both channels
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! jq -e --arg tag "$MED_TAG" 'any(.[][]; .tag_name == $tag)' releases.json > /dev/null; then
+            gh release create "$MED_TAG" -R "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "T3 Med $MED_VERSION" \
+              --notes-file release/release-notes.md \
+              --latest \
+              "release/$MED_INSTALLER" \
+              "release/$MED_INSTALLER.blockmap" \
+              release/latest.yml
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$MED_TAG" > windows.json
+          jq -e '.draft == false and .prerelease == false and .immutable == true and (.assets | length == 3)' windows.json
+          for file in "$MED_INSTALLER" "$MED_INSTALLER.blockmap" latest.yml; do
+            digest="sha256:$(sha256sum "release/$file" | cut -d' ' -f1)"
+            jq -e --arg file "$file" --arg digest "$digest" \
+              'any(.assets[]; .name == $file and .state == "uploaded" and .digest == $digest)' windows.json
+          done
           gh release view "$MED_TAG" -R "$GITHUB_REPOSITORY" --json url,isDraft,isPrerelease,assets \
             --jq '{url, isDraft, isPrerelease, assets: [.assets[] | {name, size}]}'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$MED_TAG"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$MED_TAG" --jq .sha)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/linux-v$MED_VERSION" --jq .tag_name)" = "linux-v$MED_VERSION"
